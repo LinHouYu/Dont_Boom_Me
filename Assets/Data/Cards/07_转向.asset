@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cf6c8abdbe553494596a4e64aae63652, type: 3}
+  m_Name: "07_\u8F6C\u5411"
+  m_EditorClassIdentifier: Assembly-CSharp::DontBoomMe.Card.Data.CardDataSO
+  cardId: "07_\u8F6C\u5411"
+  cardName: "\u8F6C\u5411"
+  description: 
+  frontTexture: {fileID: 2800000, guid: be8ffc6e613a7b643ac1c56b8e04031e, type: 3}
+  backTextureOverride: {fileID: 0}
+  tintColor: {r: 1, g: 1, b: 1, a: 1}
