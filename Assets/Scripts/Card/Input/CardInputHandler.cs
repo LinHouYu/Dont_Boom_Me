@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.EnhancedTouch;
 using DontBoomMe.Card.Data;
@@ -49,6 +50,7 @@ namespace DontBoomMe.Card.Input
 
         private readonly RaycastHit[] hitBuffer = new RaycastHit[16];
 
+        private bool isInputBlocked;
         private bool isPointerDown;
         private bool isScrubbing;
         private bool isDraggingToPlay;
@@ -94,8 +96,26 @@ namespace DontBoomMe.Card.Input
             ResetGestureState();
         }
 
+        /// <summary>
+        /// 由暂停菜单或设置面板调用：打开界面时屏蔽 3D 牌桌输入，关闭后恢复。
+        /// </summary>
+        public void SetInputBlocked(bool blocked)
+        {
+            isInputBlocked = blocked;
+            if (blocked)
+            {
+                ClearActiveDragPreview();
+                ResetGestureState();
+            }
+        }
+
         private void Update()
         {
+            if (isInputBlocked)
+            {
+                return;
+            }
+
             Pointer pointer = Pointer.current;
             if (pointer == null || handLayout == null || raycastCamera == null)
             {
@@ -106,6 +126,11 @@ namespace DontBoomMe.Card.Input
 
             if (pointer.press.wasPressedThisFrame)
             {
+                if (IsPointerOverUI(pointer))
+                {
+                    return;
+                }
+
                 BeginPress(screenPos);
             }
             else if (isPointerDown && pointer.press.isPressed)
@@ -117,6 +142,22 @@ namespace DontBoomMe.Card.Input
             {
                 EndPress(screenPos);
             }
+        }
+
+        private static bool IsPointerOverUI(Pointer pointer)
+        {
+            EventSystem eventSystem = EventSystem.current;
+            if (eventSystem == null)
+            {
+                return false;
+            }
+
+            if (pointer != null && eventSystem.IsPointerOverGameObject(pointer.deviceId))
+            {
+                return true;
+            }
+
+            return eventSystem.IsPointerOverGameObject();
         }
 
         private void BeginPress(Vector2 screenPos)

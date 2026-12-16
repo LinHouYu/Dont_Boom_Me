@@ -101,6 +101,25 @@ namespace DontBoomMe.Card.Table
         }
 
         /// <summary>
+        /// 平滑重开一局游戏：清空手牌与出牌区并重新发出起手牌（无需黑屏重载场景）。
+        /// </summary>
+        public void RestartGameFlow()
+        {
+            if (openingDealRoutine != null)
+            {
+                StopCoroutine(openingDealRoutine);
+                openingDealRoutine = null;
+            }
+
+            if (playPile != null)
+            {
+                playPile.ClearPile();
+            }
+
+            StartOpeningDeal();
+        }
+
+        /// <summary>
         /// 从中央牌堆顶摸 1 张随机牌进入手牌（点击牌堆触发）。
         /// </summary>
         public CardView TryDrawOneCard()

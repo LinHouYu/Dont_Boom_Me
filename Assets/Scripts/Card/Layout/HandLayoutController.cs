@@ -46,6 +46,12 @@ namespace DontBoomMe.Card.Layout
         private readonly List<CardView> activeCards = new();
         private CardView selectedCard;
 
+        private bool useTopDownOverride;
+        private float overrideBasePitchX;
+        private float overrideLiftedPitchX;
+        private float overrideLiftHeightOffset;
+        private float overrideLiftForwardOffset;
+
         public IReadOnlyList<CardView> ActiveCards => activeCards;
         public CardView SelectedCard => selectedCard;
         public int HandCount => activeCards.Count;
@@ -229,6 +235,39 @@ namespace DontBoomMe.Card.Layout
             OnSelectionChanged?.Invoke(previous, null);
         }
 
+        /// <summary>
+        /// 切换为纯垂直正俯视手牌姿态：手牌平铺于桌面底部正面朝向俯视镜头，拿起时向镜头方向抬升。
+        /// </summary>
+        public void SetTopDownPresentation(
+            Vector3 worldPosition,
+            float topDownBasePitch,
+            float topDownLiftedPitch,
+            float topDownLiftHeight,
+            float topDownLiftForward,
+            bool instant = false)
+        {
+            useTopDownOverride = true;
+            overrideBasePitchX = topDownBasePitch;
+            overrideLiftedPitchX = topDownLiftedPitch;
+            overrideLiftHeightOffset = topDownLiftHeight;
+            overrideLiftForwardOffset = topDownLiftForward;
+
+            Transform container = handContainer != null ? handContainer : transform;
+            container.position = worldPosition;
+            RefreshLayout(instant);
+        }
+
+        /// <summary>
+        /// 恢复为第一人称默认手牌姿态与坐标。
+        /// </summary>
+        public void RestoreFirstPersonPresentation(Vector3 originalWorldPosition, bool instant = false)
+        {
+            useTopDownOverride = false;
+            Transform container = handContainer != null ? handContainer : transform;
+            container.position = originalWorldPosition;
+            RefreshLayout(instant);
+        }
+
         public void RefreshLayout(bool instant = false)
         {
             int count = activeCards.Count;
@@ -264,8 +303,26 @@ namespace DontBoomMe.Card.Layout
                 float centeredIndex = i - (count - 1) * 0.5f;
 
                 float x = centeredIndex * effectiveSpacing;
-                float y = -arcHeight * normalized * normalized;
-                float z = i * depthStepPerCard;
+                float y;
+                float z;
+                Quaternion slotRotation;
+
+                float activeBasePitch = useTopDownOverride ? overrideBasePitchX : basePitchX;
+                float activeLiftedPitch = useTopDownOverride ? overrideLiftedPitchX : liftedPitchX;
+                float activeLiftHeight = useTopDownOverride ? overrideLiftHeightOffset : liftHeightOffset;
+                float activeLiftForward = useTopDownOverride ? overrideLiftForwardOffset : liftForwardOffset;
+
+                if (useTopDownOverride)
+                {
+                    // 纯垂直俯视下：手牌平铺于桌面，沿 Z 轴形成柔和弧形，沿 Y 轴微增层高防穿模
+                    y = i * Mathf.Abs(depthStepPerCard);
+                    z = -arcHeight * normalized * normalized;
+                }
+                else
+                {
+                    y = -arcHeight * normalized * normalized;
+                    z = i * depthStepPerCard;
+                }
 
                 if (selectedIndex >= 0 && i != selectedIndex && neighborPushOffset > 0f)
                 {
@@ -275,8 +332,17 @@ namespace DontBoomMe.Card.Layout
                     x += direction * neighborPushOffset * falloff;
                 }
 
-                float rollZ = -normalized * (totalFan * 0.5f);
-                Quaternion slotRotation = Quaternion.Euler(basePitchX, 0f, rollZ);
+                float fanAngle = normalized * (totalFan * 0.5f);
+                if (useTopDownOverride)
+                {
+                    // 俯视下绕世界 Y 轴展开扇形，再沿局部 X 轴翻平正面朝向俯视镜头
+                    slotRotation = Quaternion.Euler(0f, fanAngle, 0f) * Quaternion.Euler(activeBasePitch, 0f, 0f);
+                }
+                else
+                {
+                    slotRotation = Quaternion.Euler(activeBasePitch, 0f, -fanAngle);
+                }
+
                 Vector3 slotPosition = new Vector3(x, y, z);
 
                 bool isLifted = (i == selectedIndex);
@@ -286,10 +352,10 @@ namespace DontBoomMe.Card.Layout
                 if (isLifted)
                 {
                     Quaternion invSlotRot = Quaternion.Inverse(slotRotation);
-                    Vector3 handSpaceLiftDelta = new Vector3(0f, liftHeightOffset - y, liftForwardOffset - z);
+                    Vector3 handSpaceLiftDelta = new Vector3(0f, activeLiftHeight - y, activeLiftForward - z);
                     liftedVisualLocalPos = invSlotRot * handSpaceLiftDelta;
 
-                    Quaternion desiredHandSpaceRot = Quaternion.Euler(liftedPitchX, 0f, 0f);
+                    Quaternion desiredHandSpaceRot = Quaternion.Euler(activeLiftedPitch, 0f, 0f);
                     liftedVisualLocalRot = invSlotRot * desiredHandSpaceRot;
                 }
 
