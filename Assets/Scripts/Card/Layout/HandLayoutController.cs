@@ -6,36 +6,49 @@ using DontBoomMe.Card.Data;
 namespace DontBoomMe.Card.Layout
 {
     /// <summary>
-    /// Computes a spacious, mobile-friendly 3D arc hand layout and manages the currently lifted card.
+    /// 移动端友好型 3D 弧形手牌布局控制器，负责动态扇形排版、居中重排及当前拿起卡牌状态管理。
     /// </summary>
     public sealed class HandLayoutController : MonoBehaviour
     {
-        [Header("Setup")]
+        [Header("基础配置")]
         [SerializeField] private CardView cardPrefab;
         [SerializeField] private Transform handContainer;
-        [SerializeField] private bool spawnOnStart = true;
+        [Tooltip("是否在 Start 时直接瞬间生成起始手牌（开启发牌动画流程时保持关闭）")]
+        [SerializeField] private bool spawnOnStart = false;
         [SerializeField] private List<CardDataSO> startingHandCards = new();
 
-        [Header("Arc Layout (Mobile Friendly)")]
-        [SerializeField, Min(0.1f)] private float cardSpacing = 1.55f;
-        [SerializeField, Min(1f)] private float maxHandWidth = 9.5f;
-        [SerializeField, Range(0f, 2f)] private float arcHeight = 0.42f;
-        [SerializeField, Range(0f, 15f)] private float fanAnglePerCard = 4.2f;
-        [SerializeField, Range(0f, 45f)] private float maxTotalFanAngle = 24f;
-        [SerializeField] private float depthStepPerCard = -0.02f;
-        [SerializeField, Range(-45f, 45f)] private float basePitchX = -10f;
+        [Header("弧形手牌排版（移动端友好）")]
+        [Tooltip("相邻两张卡牌的理想间距")]
+        [SerializeField, Min(0.1f)] private float cardSpacing = 1.05f;
+        [Tooltip("整副手牌的最大水平宽度，超出时自动按比例压缩间距")]
+        [SerializeField, Min(1f)] private float maxHandWidth = 8.4f;
+        [Tooltip("手牌弧形拱起高度")]
+        [SerializeField, Range(0f, 2f)] private float arcHeight = 0.26f;
+        [Tooltip("每张卡牌贡献的扇形展开角度")]
+        [SerializeField, Range(0f, 15f)] private float fanAnglePerCard = 3.2f;
+        [Tooltip("手牌整体最大扇形展开角度")]
+        [SerializeField, Range(0f, 45f)] private float maxTotalFanAngle = 18f;
+        [Tooltip("相邻卡牌的深度阶梯偏移，防止穿模")]
+        [SerializeField] private float depthStepPerCard = -0.025f;
+        [Tooltip("手牌基础俯仰角（X 轴）")]
+        [SerializeField, Range(-45f, 45f)] private float basePitchX = 22f;
 
-        [Header("Lifted Card Presentation")]
-        [SerializeField] private float liftHeightOffset = 0.95f;
-        [SerializeField] private float liftForwardOffset = -0.75f;
-        [SerializeField, Range(-45f, 45f)] private float liftedPitchX = 0f;
-        [SerializeField, Min(0f)] private float neighborPushOffset = 0.32f;
+        [Header("拿起展示效果")]
+        [Tooltip("拿起时的上浮高度")]
+        [SerializeField] private float liftHeightOffset = 0.8f;
+        [Tooltip("拿起时靠近相机的前移偏移")]
+        [SerializeField] private float liftForwardOffset = -0.85f;
+        [Tooltip("拿起时的俯仰角（X 轴）")]
+        [SerializeField, Range(-45f, 45f)] private float liftedPitchX = 29f;
+        [Tooltip("拿起某张牌时，左右相邻卡牌让开的推开距离")]
+        [SerializeField, Min(0f)] private float neighborPushOffset = 0.26f;
 
         private readonly List<CardView> activeCards = new();
         private CardView selectedCard;
 
         public IReadOnlyList<CardView> ActiveCards => activeCards;
         public CardView SelectedCard => selectedCard;
+        public int HandCount => activeCards.Count;
 
         public event Action<CardView, CardView> OnSelectionChanged;
 
@@ -69,7 +82,7 @@ namespace DontBoomMe.Card.Layout
 
             if (cardPrefab == null)
             {
-                Debug.LogWarning("[HandLayoutController] cardPrefab is not assigned.", this);
+                Debug.LogWarning("[HandLayoutController] 未配置 cardPrefab，无法生成手牌。", this);
                 return;
             }
 
@@ -99,6 +112,74 @@ namespace DontBoomMe.Card.Layout
             }
 
             return card;
+        }
+
+        /// <summary>
+        /// 从指定世界位姿（例如中央牌堆顶）发一张新牌进入手牌，飞行途中实时重排所有手牌。
+        /// </summary>
+        public CardView AddCardFromWorldPose(
+            CardDataSO data,
+            Vector3 startWorldPos,
+            Quaternion startWorldRot,
+            float flightDuration,
+            float flightArcHeight)
+        {
+            if (cardPrefab == null)
+            {
+                return null;
+            }
+
+            Transform parent = handContainer != null ? handContainer : transform;
+            CardView card = Instantiate(cardPrefab, startWorldPos, startWorldRot, parent);
+            card.Initialize(data, activeCards.Count);
+            activeCards.Add(card);
+
+            if (card.Animator != null)
+            {
+                card.Animator.PlayDealArcFromWorld(
+                    startWorldPos,
+                    startWorldRot,
+                    flightDuration,
+                    flightArcHeight);
+            }
+
+            RefreshLayout(instant: false);
+            return card;
+        }
+
+        /// <summary>
+        /// 将指定卡牌移出手牌列表，并立即平滑重排其余手牌向中间靠拢。
+        /// </summary>
+        public bool RemoveCard(CardView card)
+        {
+            if (card == null)
+            {
+                return false;
+            }
+
+            int index = activeCards.IndexOf(card);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            bool wasSelected = (selectedCard == card);
+            activeCards.RemoveAt(index);
+            card.HandIndex = -1;
+
+            if (wasSelected)
+            {
+                selectedCard = null;
+                OnSelectionChanged?.Invoke(card, null);
+            }
+
+            RefreshLayout(instant: false);
+            return true;
+        }
+
+        public bool HasCard(CardView card)
+        {
+            return card != null && activeCards.Contains(card);
         }
 
         public void ClearHand()
@@ -179,7 +260,7 @@ namespace DontBoomMe.Card.Layout
 
                 card.HandIndex = i;
 
-                float normalized = count == 1 ? 0f : ((float)i / (count - 1)) * 2f - 1f; // -1..+1
+                float normalized = count == 1 ? 0f : ((float)i / (count - 1)) * 2f - 1f;
                 float centeredIndex = i - (count - 1) * 0.5f;
 
                 float x = centeredIndex * effectiveSpacing;
@@ -204,7 +285,6 @@ namespace DontBoomMe.Card.Layout
 
                 if (isLifted)
                 {
-                    // Compute local offset so the lifted card rises cleanly in hand space and faces straight ahead.
                     Quaternion invSlotRot = Quaternion.Inverse(slotRotation);
                     Vector3 handSpaceLiftDelta = new Vector3(0f, liftHeightOffset - y, liftForwardOffset - z);
                     liftedVisualLocalPos = invSlotRot * handSpaceLiftDelta;

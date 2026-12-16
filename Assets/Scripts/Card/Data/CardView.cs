@@ -4,21 +4,21 @@ using DontBoomMe.Card.Animation;
 namespace DontBoomMe.Card.Data
 {
     /// <summary>
-    /// Runtime view for a 3D card instance. Root sits at the hand rest slot while VisualRoot animates.
+    /// 3D 卡牌运行时视图。根节点负责槽位位置，VisualRoot 负责拿起、上滑预览与飞行表现。
     /// </summary>
     public sealed class CardView : MonoBehaviour
     {
         private static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
-        [Header("References")]
+        [Header("基础引用")]
         [SerializeField] private CardDataSO cardData;
         [SerializeField] private CardAnimator cardAnimator;
         [SerializeField] private Transform visualRoot;
         [SerializeField] private Collider slotCollider;
         [SerializeField] private Collider visualCollider;
 
-        [Header("Renderer Binding")]
+        [Header("渲染器绑定")]
         [SerializeField] private Renderer frontRenderer;
         [SerializeField] private int frontMaterialIndex;
         [SerializeField] private Renderer backRenderer;
@@ -77,6 +77,22 @@ namespace DontBoomMe.Card.Data
                 backRenderer.GetPropertyBlock(backBlock, backMaterialIndex);
                 backBlock.SetTexture(BaseMapId, cardData.BackTextureOverride);
                 backRenderer.SetPropertyBlock(backBlock, backMaterialIndex);
+            }
+        }
+
+        /// <summary>
+        /// 启用或禁用卡牌交互碰撞体（例如打出后禁用，避免在出牌区被误当作手牌选中）。
+        /// </summary>
+        public void SetInteractable(bool interactable)
+        {
+            if (slotCollider != null)
+            {
+                slotCollider.enabled = interactable;
+            }
+
+            if (visualCollider != null)
+            {
+                visualCollider.enabled = interactable;
             }
         }
 

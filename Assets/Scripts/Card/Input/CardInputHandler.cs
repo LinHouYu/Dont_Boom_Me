@@ -3,35 +3,60 @@ using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.EnhancedTouch;
 using DontBoomMe.Card.Data;
 using DontBoomMe.Card.Layout;
+using DontBoomMe.Card.Table;
 using DontBoomMe.Core;
 
 namespace DontBoomMe.Card.Input
 {
     /// <summary>
-    /// Pure New Input System handler supporting:
-    /// 1) Tap to lift / tap again or blank table to put down
-    /// 2) iPod-style Hold & Scrub across cards, keeping the final card lifted on release.
+    /// 纯新输入系统（UnityEngine.InputSystem）牌桌交互处理器，完整支持：
+    /// 1) 单次点击：拿起卡牌 / 再次点击或点空白处放下
+    /// 2) iPod 式长按横向滑动选牌：滑出即放下、滑入即拿起，松手保留最后指到的卡牌
+    /// 3) 拿起后上滑出牌：按住已拿起卡牌向上滑动超过阈值瞬间立即打出，未达阈值松手回弹
+    /// 4) 点击中央牌堆（DrawPile）：顺滑摸 1 张牌进入手牌
     /// </summary>
     public sealed class CardInputHandler : MonoBehaviour
     {
-        [Header("References")]
+        [Header("场景引用")]
         [SerializeField] private Camera raycastCamera;
         [SerializeField] private HandLayoutController handLayout;
         [SerializeField] private CardGameSession gameSession;
+        [SerializeField] private CardDealFlow cardDealFlow;
 
-        [Header("Gesture Tuning")]
+        [Header("基础手势判定")]
+        [Tooltip("按住卡牌进入 iPod 滑动选牌模式的长按阈值（秒）")]
         [SerializeField, Min(0.02f)] private float holdThresholdSeconds = 0.15f;
+        [Tooltip("拖动进入滑动模式的像素阈值")]
         [SerializeField, Min(2f)] private float dragThresholdPixels = 16f;
+        [Tooltip("射线检测层级")]
         [SerializeField] private LayerMask cardLayerMask = ~0;
+        [Tooltip("射线最大检测距离")]
         [SerializeField, Min(1f)] private float maxRayDistance = 100f;
+
+        [Header("上滑出牌手感（防与 iPod 滑动冲突）")]
+        [Tooltip("已拿起卡牌上滑多少像素后开始进入上滑出牌预览状态")]
+        [SerializeField, Min(4f)] private float swipeUpStartPixels = 18f;
+        [Tooltip("已拿起卡牌上滑达到该像素阈值瞬间立即触发出牌")]
+        [SerializeField, Min(30f)] private float swipeUpPlayThresholdPixels = 110f;
+        [Tooltip("纵向向上位移必须大于横向位移的倍数（防止左右 iPod 滑动误触出牌）")]
+        [SerializeField, Range(1f, 3f)] private float swipeUpDirectionRatio = 1.35f;
+        [Tooltip("上滑拖动预览时，卡牌跟随抬起的最大高度")]
+        [SerializeField, Range(0f, 1.5f)] private float swipePreviewMaxLiftY = 0.42f;
+        [Tooltip("上滑拖动预览时，卡牌跟随前推的最大位移")]
+        [SerializeField, Range(0f, 1.5f)] private float swipePreviewMaxForwardZ = 0.25f;
+        [Tooltip("上滑拖动预览时，卡牌微微前倾的最大额外角度（度）")]
+        [SerializeField, Range(0f, 30f)] private float swipePreviewMaxPitchX = 12f;
 
         private readonly RaycastHit[] hitBuffer = new RaycastHit[16];
 
         private bool isPointerDown;
         private bool isScrubbing;
+        private bool isDraggingToPlay;
+        private bool isGestureConsumed;
         private float pressStartTime;
         private Vector2 pressStartScreenPos;
         private CardView pressedCard;
+        private DeckPileController pressedDeckPile;
         private bool wasSelectedOnPressDown;
 
         private void Awake()
@@ -50,6 +75,11 @@ namespace DontBoomMe.Card.Input
             {
                 gameSession = FindAnyObjectByType<CardGameSession>();
             }
+
+            if (cardDealFlow == null)
+            {
+                cardDealFlow = FindAnyObjectByType<CardDealFlow>();
+            }
         }
 
         private void OnEnable()
@@ -60,6 +90,7 @@ namespace DontBoomMe.Card.Input
         private void OnDisable()
         {
             EnhancedTouchSupport.Disable();
+            ClearActiveDragPreview();
             ResetGestureState();
         }
 
@@ -92,10 +123,13 @@ namespace DontBoomMe.Card.Input
         {
             isPointerDown = true;
             isScrubbing = false;
+            isDraggingToPlay = false;
+            isGestureConsumed = false;
             pressStartTime = Time.unscaledTime;
             pressStartScreenPos = screenPos;
 
             pressedCard = RaycastCard(screenPos, preferSlotCollider: false);
+            pressedDeckPile = pressedCard == null ? RaycastDeckPile(screenPos) : null;
             wasSelectedOnPressDown = pressedCard != null && pressedCard == handLayout.SelectedCard;
 
             gameSession?.SetInteractionMode(CardInteractionMode.Pressing);
@@ -103,37 +137,131 @@ namespace DontBoomMe.Card.Input
 
         private void ContinuePress(Vector2 screenPos)
         {
-            float heldDuration = Time.unscaledTime - pressStartTime;
-            float dragDistance = Vector2.Distance(screenPos, pressStartScreenPos);
-
-            if (!isScrubbing)
+            if (isGestureConsumed)
             {
-                bool triggeredByHold = pressedCard != null && heldDuration >= holdThresholdSeconds;
-                bool triggeredByDrag = dragDistance >= dragThresholdPixels;
-
-                if (triggeredByHold || triggeredByDrag)
-                {
-                    isScrubbing = true;
-                    gameSession?.SetInteractionMode(CardInteractionMode.Scrubbing);
-                    UpdateScrubSelection(screenPos);
-                }
+                return;
             }
-            else
+
+            Vector2 delta = screenPos - pressStartScreenPos;
+            float heldDuration = Time.unscaledTime - pressStartTime;
+            float dragDistance = delta.magnitude;
+
+            // 1. 若正在执行已拿起卡牌的“上滑出牌”拖动
+            if (isDraggingToPlay)
+            {
+                UpdateSwipeUpToPlay(delta);
+                return;
+            }
+
+            // 2. 若已在 iPod 滑动选牌模式，持续跟手切牌
+            if (isScrubbing)
             {
                 UpdateScrubSelection(screenPos);
+                return;
+            }
+
+            // 3. 若按下的是已经拿起的卡牌，优先判断是否明显向上滑动（进入上滑出牌模式）
+            if (wasSelectedOnPressDown && pressedCard != null && handLayout.HasCard(pressedCard))
+            {
+                bool isClearlyUpward = delta.y >= swipeUpStartPixels
+                    && delta.y >= Mathf.Abs(delta.x) * swipeUpDirectionRatio;
+
+                if (isClearlyUpward)
+                {
+                    isDraggingToPlay = true;
+                    gameSession?.SetInteractionMode(CardInteractionMode.DraggingToPlay);
+                    UpdateSwipeUpToPlay(delta);
+                    return;
+                }
+            }
+
+            // 4. 若按下的是中央牌堆，拖动时不误进入手牌滑动
+            if (pressedDeckPile != null)
+            {
+                return;
+            }
+
+            // 5. 保留原有 iPod 式长按/横向拖动滑动选牌判定
+            bool triggeredByHold = pressedCard != null && heldDuration >= holdThresholdSeconds;
+            bool triggeredByDrag = dragDistance >= dragThresholdPixels;
+
+            if (triggeredByHold || triggeredByDrag)
+            {
+                isScrubbing = true;
+                gameSession?.SetInteractionMode(CardInteractionMode.Scrubbing);
+                UpdateScrubSelection(screenPos);
+            }
+        }
+
+        private void UpdateSwipeUpToPlay(Vector2 delta)
+        {
+            if (pressedCard == null || !handLayout.HasCard(pressedCard))
+            {
+                isDraggingToPlay = false;
+                return;
+            }
+
+            float upwardPixels = Mathf.Max(0f, delta.y);
+            float progress = Mathf.Clamp01(upwardPixels / swipeUpPlayThresholdPixels);
+
+            // 跟手微微上抬、前推并略微前倾，给出“准备打出”的反馈
+            if (pressedCard.Animator != null)
+            {
+                Vector3 handSpaceOffset = new Vector3(
+                    0f,
+                    progress * swipePreviewMaxLiftY,
+                    progress * swipePreviewMaxForwardZ);
+                float extraPitch = progress * swipePreviewMaxPitchX;
+                pressedCard.Animator.SetDragPreviewOffset(handSpaceOffset, extraPitch);
+            }
+
+            // 达到阈值且向上位移明显大于横向位移时，瞬间立即打出
+            bool passesDirection = delta.y >= Mathf.Abs(delta.x) * swipeUpDirectionRatio;
+            if (upwardPixels >= swipeUpPlayThresholdPixels && passesDirection)
+            {
+                CardView cardToPlay = pressedCard;
+                cardToPlay.Animator?.ClearDragPreview();
+
+                if (cardDealFlow != null && cardDealFlow.PlayCardToTable(cardToPlay))
+                {
+                    isDraggingToPlay = false;
+                    isGestureConsumed = true;
+                    pressedCard = null;
+                    wasSelectedOnPressDown = false;
+                    gameSession?.SetInteractionMode(CardInteractionMode.Idle);
+                }
             }
         }
 
         private void EndPress(Vector2 screenPos)
         {
-            if (isScrubbing)
+            if (isGestureConsumed)
             {
-                // Final scrub check at release point; the card under the finger stays lifted.
+                ResetGestureState();
+                return;
+            }
+
+            if (isDraggingToPlay)
+            {
+                // 未拉够阈值即松手：平滑回弹回拿起状态，不放下卡牌
+                ClearActiveDragPreview();
+            }
+            else if (isScrubbing)
+            {
+                // iPod 滑动松手：最后指到的卡牌保持拿起状态
                 UpdateScrubSelection(screenPos);
+            }
+            else if (pressedDeckPile != null)
+            {
+                // 点击中央牌堆：松手时仍在牌堆上则顺滑摸 1 张牌
+                if (RaycastDeckPile(screenPos) == pressedDeckPile)
+                {
+                    cardDealFlow?.TryDrawOneCard();
+                }
             }
             else
             {
-                // Quick tap behavior
+                // 单次点击行为：点击未拿起卡牌则拿起；再点已拿起卡牌或点空白桌面则放下
                 if (pressedCard != null)
                 {
                     if (wasSelectedOnPressDown)
@@ -191,7 +319,7 @@ namespace DontBoomMe.Card.Input
             {
                 RaycastHit hit = hitBuffer[i];
                 CardView card = hit.collider.GetComponentInParent<CardView>();
-                if (card == null)
+                if (card == null || !handLayout.HasCard(card))
                 {
                     continue;
                 }
@@ -222,7 +350,6 @@ namespace DontBoomMe.Card.Input
 
             if (preferSlotCollider)
             {
-                // Prefer rest-slot colliders during scrubbing to avoid lift-induced flicker.
                 if (bestSlotCard != null)
                 {
                     return bestSlotCard;
@@ -231,7 +358,6 @@ namespace DontBoomMe.Card.Input
                 return selectedVisualCard != null ? selectedVisualCard : bestVisualCard;
             }
 
-            // During tap, prioritize the lifted card's visual collider so tapping it always registers cleanly.
             if (selectedVisualCard != null)
             {
                 return selectedVisualCard;
@@ -245,13 +371,57 @@ namespace DontBoomMe.Card.Input
             return bestSlotCard;
         }
 
+        private DeckPileController RaycastDeckPile(Vector2 screenPos)
+        {
+            Ray ray = raycastCamera.ScreenPointToRay(screenPos);
+            int hitCount = Physics.RaycastNonAlloc(ray, hitBuffer, maxRayDistance, cardLayerMask, QueryTriggerInteraction.Collide);
+            if (hitCount <= 0)
+            {
+                return null;
+            }
+
+            DeckPileController bestDeck = null;
+            float bestDist = float.MaxValue;
+
+            for (int i = 0; i < hitCount; i++)
+            {
+                RaycastHit hit = hitBuffer[i];
+                DeckPileController deck = hit.collider.GetComponentInParent<DeckPileController>();
+                if (deck != null && hit.distance < bestDist)
+                {
+                    bestDist = hit.distance;
+                    bestDeck = deck;
+                }
+            }
+
+            return bestDeck;
+        }
+
+        private void ClearActiveDragPreview()
+        {
+            if (pressedCard != null && pressedCard.Animator != null)
+            {
+                pressedCard.Animator.ClearDragPreview();
+            }
+        }
+
         private void ResetGestureState()
         {
             isPointerDown = false;
             isScrubbing = false;
+            isDraggingToPlay = false;
+            isGestureConsumed = false;
             pressedCard = null;
+            pressedDeckPile = null;
             wasSelectedOnPressDown = false;
             gameSession?.SetInteractionMode(CardInteractionMode.Idle);
         }
+
+#if UNITY_EDITOR
+        public void EditorSetDealFlow(CardDealFlow dealFlow)
+        {
+            cardDealFlow = dealFlow;
+        }
+#endif
     }
 }

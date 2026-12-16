@@ -5,22 +5,26 @@ using DontBoomMe.Card.Layout;
 
 namespace DontBoomMe.Core
 {
+    /// <summary>
+    /// 牌桌当前交互模式。
+    /// </summary>
     public enum CardInteractionMode
     {
         Idle,
         Pressing,
-        Scrubbing
+        Scrubbing,
+        DraggingToPlay
     }
 
     /// <summary>
-    /// Core session state for the card table, tracking active selection and interaction mode.
+    /// 牌桌核心会话状态管理器，负责记录当前选中的手牌与交互模式。
     /// </summary>
     public sealed class CardGameSession : MonoBehaviour
     {
-        [Header("Scene References")]
+        [Header("场景引用")]
         [SerializeField] private HandLayoutController handLayout;
 
-        [Header("Runtime State (Read Only)")]
+        [Header("运行态信息（只读）")]
         [SerializeField] private CardInteractionMode currentMode = CardInteractionMode.Idle;
 
         public CardInteractionMode CurrentMode => currentMode;
