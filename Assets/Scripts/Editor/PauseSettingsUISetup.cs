@@ -75,19 +75,19 @@ namespace DontBoomMe.EditorTools
             PauseMenuController pauseController = canvasObj.AddComponent<PauseMenuController>();
             SettingsPanelController settingsController = canvasObj.AddComponent<SettingsPanelController>();
 
-            // 2. 右上角正方形设置按钮
-            Button topRightBtn = CreateSquareIconButton(
+            // 2. 左上角圆角正方形齿轮设置按钮
+            Button topLeftBtn = CreateSquareIconButton(
                 canvasObj.transform,
-                "TopRightSettingsButton",
+                "TopLeftSettingsButton",
                 cartoonFrame,
                 gearIcon,
                 CreamPanelColor,
-                new Vector2(104f, 104f));
-            RectTransform topRightRt = topRightBtn.GetComponent<RectTransform>();
-            topRightRt.anchorMin = new Vector2(1f, 1f);
-            topRightRt.anchorMax = new Vector2(1f, 1f);
-            topRightRt.pivot = new Vector2(1f, 1f);
-            topRightRt.anchoredPosition = new Vector2(-32f, -32f);
+                new Vector2(100f, 100f));
+            RectTransform topLeftRt = topLeftBtn.GetComponent<RectTransform>();
+            topLeftRt.anchorMin = new Vector2(0f, 1f);
+            topLeftRt.anchorMax = new Vector2(0f, 1f);
+            topLeftRt.pivot = new Vector2(0f, 1f);
+            topLeftRt.anchoredPosition = new Vector2(32f, -32f);
 
             // 3. 左侧滑出暂停菜单
             GameObject menuOverlay = CreateFullStretchObject(canvasObj.transform, "PauseMenuOverlay");
@@ -106,11 +106,12 @@ namespace DontBoomMe.EditorTools
             menuPanelRt.anchorMax = new Vector2(0f, 0.95f);
             menuPanelRt.pivot = new Vector2(0f, 0.5f);
             menuPanelRt.sizeDelta = new Vector2(460f, 0f);
-            menuPanelRt.anchoredPosition = new Vector2(24f, 0f);
+            menuPanelRt.anchoredPosition = new Vector2(28f, 0f);
 
             Image menuPanelImg = menuPanelObj.GetComponent<Image>();
             menuPanelImg.sprite = cartoonFrame;
             menuPanelImg.type = Image.Type.Sliced;
+            menuPanelImg.pixelsPerUnitMultiplier = 1.2f;
             menuPanelImg.color = CreamPanelColor;
             ConfigureShadow(menuPanelObj.GetComponent<Shadow>(), new Vector2(8f, -8f));
 
@@ -172,11 +173,12 @@ namespace DontBoomMe.EditorTools
             Image bodyCardImg = bodyCard.GetComponent<Image>();
             bodyCardImg.sprite = cartoonFrame;
             bodyCardImg.type = Image.Type.Sliced;
+            bodyCardImg.pixelsPerUnitMultiplier = 1.2f;
             bodyCardImg.color = LightWoodCardColor;
             ConfigureShadow(bodyCard.GetComponent<Shadow>(), new Vector2(6f, -6f));
 
             VerticalLayoutGroup cardLayout = bodyCard.AddComponent<VerticalLayoutGroup>();
-            cardLayout.padding = new RectOffset(56, 56, 40, 36);
+            cardLayout.padding = new RectOffset(64, 64, 44, 38);
             cardLayout.spacing = 26f;
             cardLayout.childAlignment = TextAnchor.UpperCenter;
             cardLayout.childControlWidth = true;
@@ -206,6 +208,7 @@ namespace DontBoomMe.EditorTools
             Image modeBadgeImg = modeBadge.GetComponent<Image>();
             modeBadgeImg.sprite = cartoonFrame;
             modeBadgeImg.type = Image.Type.Sliced;
+            modeBadgeImg.pixelsPerUnitMultiplier = 1.4f;
             modeBadgeImg.color = CreamPanelColor;
 
             Text perspectiveLabelText = CreateText(modeBadge.transform, "PerspectiveLabelText", "第一人称视角", chineseFont, 36, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
@@ -273,6 +276,7 @@ namespace DontBoomMe.EditorTools
             Image bannerImg = previewBanner.GetComponent<Image>();
             bannerImg.sprite = cartoonFrame;
             bannerImg.type = Image.Type.Sliced;
+            bannerImg.pixelsPerUnitMultiplier = 1.3f;
             bannerImg.color = CreamPanelColor;
             ConfigureShadow(previewBanner.GetComponent<Shadow>(), new Vector2(4f, -4f));
 
@@ -334,7 +338,7 @@ namespace DontBoomMe.EditorTools
                 inputHandler,
                 dealFlow,
                 settingsController,
-                topRightBtn,
+                topLeftBtn,
                 menuOverlay,
                 backdropGroup,
                 backdropBtn,
@@ -389,8 +393,9 @@ namespace DontBoomMe.EditorTools
 
         private static void ConfigureUISpriteImporters()
         {
-            ConfigureSprite(RoundedRectPath, new Vector4(34f, 34f, 34f, 34f));
-            ConfigureSprite(CartoonFramePath, new Vector4(36f, 36f, 36f, 36f));
+            AssetDatabase.Refresh();
+            ConfigureSprite(RoundedRectPath, new Vector4(44f, 44f, 44f, 44f));
+            ConfigureSprite(CartoonFramePath, new Vector4(44f, 44f, 44f, 44f));
             ConfigureSprite(CircleHandlePath, Vector4.zero);
             ConfigureSprite(GearIconPath, Vector4.zero);
             AssetDatabase.Refresh();
@@ -404,29 +409,22 @@ namespace DontBoomMe.EditorTools
                 return;
             }
 
-            bool dirty = false;
-            if (importer.textureType != TextureImporterType.Sprite)
-            {
-                importer.textureType = TextureImporterType.Sprite;
-                dirty = true;
-            }
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.spriteBorder = border;
+            importer.mipmapEnabled = false;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.alphaIsTransparency = true;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
 
-            if (importer.spriteBorder != border)
-            {
-                importer.spriteBorder = border;
-                dirty = true;
-            }
+            TextureImporterSettings settings = new TextureImporterSettings();
+            importer.ReadTextureSettings(settings);
+            settings.spriteMode = (int)SpriteImportMode.Single;
+            settings.spriteMeshType = SpriteMeshType.FullRect;
+            settings.spriteBorder = border;
+            importer.SetTextureSettings(settings);
 
-            if (importer.textureCompression != TextureImporterCompression.Uncompressed)
-            {
-                importer.textureCompression = TextureImporterCompression.Uncompressed;
-                dirty = true;
-            }
-
-            if (dirty)
-            {
-                importer.SaveAndReimport();
-            }
+            importer.SaveAndReimport();
         }
 
         private static void EnsureEventSystem()
@@ -506,6 +504,7 @@ namespace DontBoomMe.EditorTools
             Image bg = btnObj.GetComponent<Image>();
             bg.sprite = frameSprite;
             bg.type = Image.Type.Sliced;
+            bg.pixelsPerUnitMultiplier = 1.4f;
             bg.color = bgColor;
             ConfigureShadow(btnObj.GetComponent<Shadow>(), new Vector2(4f, -5f));
 
@@ -545,6 +544,7 @@ namespace DontBoomMe.EditorTools
             Image img = btnObj.GetComponent<Image>();
             img.sprite = frameSprite;
             img.type = Image.Type.Sliced;
+            img.pixelsPerUnitMultiplier = 1.4f;
             img.color = bgColor;
             ConfigureShadow(btnObj.GetComponent<Shadow>(), new Vector2(0f, -6f));
 
@@ -598,7 +598,7 @@ namespace DontBoomMe.EditorTools
             GameObject sliderObj = new GameObject("Slider", typeof(RectTransform), typeof(Slider));
             sliderObj.transform.SetParent(row.transform, false);
             RectTransform sliderRt = sliderObj.GetComponent<RectTransform>();
-            sliderRt.sizeDelta = new Vector2(820f, 54f);
+            sliderRt.sizeDelta = new Vector2(800f, 52f);
 
             // 背景轨道
             GameObject bgObj = new GameObject("Background", typeof(RectTransform), typeof(Image));
@@ -611,6 +611,7 @@ namespace DontBoomMe.EditorTools
             Image bgImg = bgObj.GetComponent<Image>();
             bgImg.sprite = roundedSprite;
             bgImg.type = Image.Type.Sliced;
+            bgImg.pixelsPerUnitMultiplier = 2.0f;
             bgImg.color = new Color(0.82f, 0.76f, 0.65f, 1f);
 
             // Fill Area
@@ -619,8 +620,8 @@ namespace DontBoomMe.EditorTools
             RectTransform fillAreaRt = fillArea.GetComponent<RectTransform>();
             fillAreaRt.anchorMin = new Vector2(0f, 0.28f);
             fillAreaRt.anchorMax = new Vector2(1f, 0.72f);
-            fillAreaRt.offsetMin = new Vector2(6f, 0f);
-            fillAreaRt.offsetMax = new Vector2(-6f, 0f);
+            fillAreaRt.offsetMin = new Vector2(4f, 0f);
+            fillAreaRt.offsetMax = new Vector2(-4f, 0f);
 
             GameObject fillObj = new GameObject("Fill", typeof(RectTransform), typeof(Image));
             fillObj.transform.SetParent(fillArea.transform, false);
@@ -631,6 +632,7 @@ namespace DontBoomMe.EditorTools
             Image fillImg = fillObj.GetComponent<Image>();
             fillImg.sprite = roundedSprite;
             fillImg.type = Image.Type.Sliced;
+            fillImg.pixelsPerUnitMultiplier = 2.0f;
             fillImg.color = fillColor;
 
             // Handle Slide Area
@@ -639,15 +641,19 @@ namespace DontBoomMe.EditorTools
             RectTransform handleAreaRt = handleArea.GetComponent<RectTransform>();
             handleAreaRt.anchorMin = Vector2.zero;
             handleAreaRt.anchorMax = Vector2.one;
-            handleAreaRt.offsetMin = new Vector2(22f, 0f);
-            handleAreaRt.offsetMax = new Vector2(-22f, 0f);
+            handleAreaRt.offsetMin = new Vector2(26f, 0f);
+            handleAreaRt.offsetMax = new Vector2(-26f, 0f);
 
             GameObject handleObj = new GameObject("Handle", typeof(RectTransform), typeof(Image), typeof(Shadow));
             handleObj.transform.SetParent(handleArea.transform, false);
             RectTransform handleRt = handleObj.GetComponent<RectTransform>();
-            handleRt.sizeDelta = new Vector2(48f, 48f);
+            // Slider 会将 handleRect 的纵向锚点设为 (0,1)，因此 sizeDelta.y 设为 0 以保持与轨道高度(52px)一致的正圆形
+            handleRt.anchorMin = new Vector2(0f, 0f);
+            handleRt.anchorMax = new Vector2(0f, 1f);
+            handleRt.sizeDelta = new Vector2(52f, 0f);
             Image handleImg = handleObj.GetComponent<Image>();
             handleImg.sprite = handleSprite;
+            handleImg.preserveAspect = true;
             handleImg.color = Color.white;
             ConfigureShadow(handleObj.GetComponent<Shadow>(), new Vector2(2f, -3f));
 
@@ -685,6 +691,7 @@ namespace DontBoomMe.EditorTools
             Image boxImg = box.GetComponent<Image>();
             boxImg.sprite = frameSprite;
             boxImg.type = Image.Type.Sliced;
+            boxImg.pixelsPerUnitMultiplier = 1.2f;
             boxImg.color = CreamPanelColor;
             ConfigureShadow(box.GetComponent<Shadow>(), new Vector2(8f, -8f));
 

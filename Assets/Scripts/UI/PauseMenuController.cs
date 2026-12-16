@@ -7,8 +7,8 @@ using DontBoomMe.Card.Table;
 namespace DontBoomMe.UI
 {
     /// <summary>
-    /// 牌桌右上角设置入口与左侧滑出暂停菜单控制器：
-    /// 负责右上角正方形按钮、左侧面板从左到右滑入/从右到左滑出动画，以及
+    /// 牌桌左上角设置入口与左侧滑出暂停菜单控制器：
+    /// 负责左上角圆角正方形齿轮按钮、左侧面板从左到右滑入/从右到左滑出动画，以及
     /// 「继续游戏」「重开游戏」「设置」「退出游戏」四个按钮的交互响应。
     /// </summary>
     public sealed class PauseMenuController : MonoBehaviour
@@ -19,7 +19,8 @@ namespace DontBoomMe.UI
         [SerializeField] private SettingsPanelController settingsPanel;
 
         [Header("UI 控件引用")]
-        [SerializeField] private Button topRightSettingsButton;
+        [UnityEngine.Serialization.FormerlySerializedAs("topRightSettingsButton")]
+        [SerializeField] private Button topLeftSettingsButton;
         [SerializeField] private GameObject menuOverlayRoot;
         [SerializeField] private CanvasGroup backdropCanvasGroup;
         [SerializeField] private Button backdropDismissButton;
@@ -33,13 +34,13 @@ namespace DontBoomMe.UI
 
         [Header("滑入/滑出动画参数（可在 Inspector 微调）")]
         [Tooltip("菜单面板从左侧滑入画面的动画时长（秒）")]
-        [SerializeField, Min(0.05f)] private float slideInDuration = 0.28f;
+        [SerializeField, Min(0.05f)] private float slideInDuration = 0.34f;
         [Tooltip("菜单面板向左移出画面的动画时长（秒）")]
-        [SerializeField, Min(0.05f)] private float slideOutDuration = 0.22f;
+        [SerializeField, Min(0.05f)] private float slideOutDuration = 0.26f;
         [Tooltip("面板展开时的目标 X 偏移（相对左边缘）")]
-        [SerializeField] private float shownAnchoredX = 24f;
+        [SerializeField] private float shownAnchoredX = 28f;
         [Tooltip("面板隐藏时额外移出屏幕左侧的边距")]
-        [SerializeField, Min(0f)] private float hiddenExtraPadding = 40f;
+        [SerializeField, Min(0f)] private float hiddenExtraPadding = 60f;
 
         private bool isMenuOpen;
         private bool isAnimating;
@@ -96,9 +97,9 @@ namespace DontBoomMe.UI
                 menuOverlayRoot.SetActive(true);
             }
 
-            if (topRightSettingsButton != null)
+            if (topLeftSettingsButton != null)
             {
-                topRightSettingsButton.gameObject.SetActive(false);
+                topLeftSettingsButton.gameObject.SetActive(false);
             }
 
             StartSlideAnimation(opening: true, onCompleted: null);
@@ -123,9 +124,9 @@ namespace DontBoomMe.UI
                     menuOverlayRoot.SetActive(false);
                 }
 
-                if (topRightSettingsButton != null)
+                if (topLeftSettingsButton != null)
                 {
-                    topRightSettingsButton.gameObject.SetActive(true);
+                    topLeftSettingsButton.gameObject.SetActive(true);
                 }
 
                 cardInputHandler?.SetInputBlocked(false);
@@ -192,6 +193,7 @@ namespace DontBoomMe.UI
         private IEnumerator SlideMenuCoroutine(bool opening, System.Action onCompleted)
         {
             isAnimating = true;
+            Canvas.ForceUpdateCanvases();
 
             float panelWidth = menuPanelRect != null ? menuPanelRect.rect.width : 460f;
             if (panelWidth <= 1f)
@@ -200,7 +202,7 @@ namespace DontBoomMe.UI
             }
 
             float hiddenX = -(panelWidth + hiddenExtraPadding);
-            float startX = menuPanelRect != null ? menuPanelRect.anchoredPosition.x : (opening ? hiddenX : shownAnchoredX);
+            float startX = opening ? hiddenX : (menuPanelRect != null ? menuPanelRect.anchoredPosition.x : shownAnchoredX);
             float targetX = opening ? shownAnchoredX : hiddenX;
 
             if (opening && menuPanelRect != null)
@@ -211,14 +213,21 @@ namespace DontBoomMe.UI
                 startX = hiddenX;
             }
 
-            float startAlpha = backdropCanvasGroup != null ? backdropCanvasGroup.alpha : (opening ? 0f : 1f);
+            float startAlpha = opening ? 0f : (backdropCanvasGroup != null ? backdropCanvasGroup.alpha : 1f);
             float targetAlpha = opening ? 1f : 0f;
-            float duration = opening ? slideInDuration : slideOutDuration;
+            if (opening && backdropCanvasGroup != null)
+            {
+                backdropCanvasGroup.alpha = 0f;
+            }
 
+            // 先渲染 1 帧起始位置，避免激活首帧的大 deltaTime 直接跳过滑入动画
+            yield return null;
+
+            float duration = opening ? slideInDuration : slideOutDuration;
             float elapsed = 0f;
             while (elapsed < duration)
             {
-                elapsed += Time.unscaledDeltaTime;
+                elapsed += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
                 float rawT = Mathf.Clamp01(elapsed / duration);
                 float easedT = opening ? EaseOutCubic(rawT) : EaseInCubic(rawT);
 
@@ -267,17 +276,17 @@ namespace DontBoomMe.UI
                 backdropCanvasGroup.alpha = 0f;
             }
 
-            if (topRightSettingsButton != null)
+            if (topLeftSettingsButton != null)
             {
-                topRightSettingsButton.gameObject.SetActive(true);
+                topLeftSettingsButton.gameObject.SetActive(true);
             }
         }
 
         private void BindButtons()
         {
-            if (topRightSettingsButton != null)
+            if (topLeftSettingsButton != null)
             {
-                topRightSettingsButton.onClick.AddListener(OpenMenu);
+                topLeftSettingsButton.onClick.AddListener(OpenMenu);
             }
 
             if (backdropDismissButton != null)
@@ -308,9 +317,9 @@ namespace DontBoomMe.UI
 
         private void UnbindButtons()
         {
-            if (topRightSettingsButton != null)
+            if (topLeftSettingsButton != null)
             {
-                topRightSettingsButton.onClick.RemoveListener(OpenMenu);
+                topLeftSettingsButton.onClick.RemoveListener(OpenMenu);
             }
 
             if (backdropDismissButton != null)
@@ -355,7 +364,7 @@ namespace DontBoomMe.UI
             CardInputHandler input,
             CardDealFlow dealFlow,
             SettingsPanelController settings,
-            Button topRightBtn,
+            Button topLeftBtn,
             GameObject overlayRoot,
             CanvasGroup backdropGroup,
             Button backdropBtn,
@@ -368,7 +377,7 @@ namespace DontBoomMe.UI
             cardInputHandler = input;
             cardDealFlow = dealFlow;
             settingsPanel = settings;
-            topRightSettingsButton = topRightBtn;
+            topLeftSettingsButton = topLeftBtn;
             menuOverlayRoot = overlayRoot;
             backdropCanvasGroup = backdropGroup;
             backdropDismissButton = backdropBtn;

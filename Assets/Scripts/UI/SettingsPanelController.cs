@@ -22,9 +22,9 @@ namespace DontBoomMe.UI
         [SerializeField] private GameObject panelRoot;
         [SerializeField] private RectTransform panelRect;
         [Tooltip("面板从顶部掉落覆盖画面的动画时长（秒）")]
-        [SerializeField, Min(0.05f)] private float dropInDuration = 0.30f;
+        [SerializeField, Min(0.05f)] private float dropInDuration = 0.36f;
         [Tooltip("面板向上移出画面的动画时长（秒）")]
-        [SerializeField, Min(0.05f)] private float slideOutDuration = 0.24f;
+        [SerializeField, Min(0.05f)] private float slideOutDuration = 0.28f;
 
         [Header("顶部与底部主功能按钮")]
         [SerializeField] private Button backButton;
@@ -495,13 +495,15 @@ namespace DontBoomMe.UI
 
         private IEnumerator DropPanelCoroutine(bool opening, System.Action onCompleted)
         {
+            Canvas.ForceUpdateCanvases();
+
             float panelHeight = panelRect != null ? panelRect.rect.height : 1080f;
             if (panelHeight <= 1f)
             {
                 panelHeight = 1080f;
             }
 
-            float hiddenY = panelHeight + 60f;
+            float hiddenY = panelHeight + 80f;
             float startY = opening ? hiddenY : (panelRect != null ? panelRect.anchoredPosition.y : 0f);
             float targetY = opening ? 0f : hiddenY;
 
@@ -512,12 +514,15 @@ namespace DontBoomMe.UI
                 panelRect.anchoredPosition = p;
             }
 
+            // 先渲染 1 帧起始位置，防止激活首帧的高 deltaTime 直接跳过掉落动画
+            yield return null;
+
             float duration = opening ? dropInDuration : slideOutDuration;
             float elapsed = 0f;
 
             while (elapsed < duration)
             {
-                elapsed += Time.unscaledDeltaTime;
+                elapsed += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
                 float rawT = Mathf.Clamp01(elapsed / duration);
                 float easedT = opening ? EaseOutCubic(rawT) : EaseInCubic(rawT);
 
