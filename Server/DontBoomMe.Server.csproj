@@ -7,6 +7,7 @@
     <RootNamespace>DontBoomMe.Server</RootNamespace>
     <AssemblyName>DontBoomMe.Server</AssemblyName>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <DefaultItemExcludes>$(DefaultItemExcludes);AutoTest\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,0 +1,174 @@
+using System;
+using UnityEngine;
+
+namespace DontBoomMe.UI
+{
+    [Serializable]
+    public struct FuseFireStateParams
+    {
+        [Tooltip("粒子发射器横向宽度（UI 像素单位，蓝火应比红火宽 25%~40%）")]
+        public float emitterWidth;
+
+        [Tooltip("粒子发射器纵向厚度（UI 像素单位）")]
+        public float emitterHeight;
+
+        [Tooltip("每秒发射粒子数量（Rate over Time）")]
+        public float emissionRate;
+
+        [Tooltip("向上喷射最小初速度（UI 像素/秒）")]
+        public float startSpeedMin;
+
+        [Tooltip("向上喷射最大初速度（UI 像素/秒）")]
+        public float startSpeedMax;
+
+        [Tooltip("粒子最小生命周期（秒，蓝火应更短以压低高度）")]
+        public float lifetimeMin;
+
+        [Tooltip("粒子最大生命周期（秒）")]
+        public float lifetimeMax;
+
+        [Tooltip("像素方块最小尺寸（UI 像素）")]
+        public float sizeMin;
+
+        [Tooltip("像素方块最大尺寸（UI 像素）")]
+        public float sizeMax;
+
+        [Tooltip("Noise 扰动强度（蓝火应明显更剧烈）")]
+        public float noiseStrength;
+
+        [Tooltip("Noise 扰动频率")]
+        public float noiseFrequency;
+
+        [Tooltip("Noise 滚动速度")]
+        public float noiseScrollSpeed;
+
+        [Tooltip("Additive 材质 HDR 辉光倍率")]
+        public float hdrIntensity;
+
+        [Tooltip("火焰生命周期颜色渐变（底→中→顶）")]
+        public Gradient colorOverLifetime;
+    }
+
+    /// <summary>
+    /// 底部引线计时器特效配置资产：集中暴露红/蓝双态像素火焰、卡通麻绳灰烬与震动参数。
+    /// </summary>
+    [CreateAssetMenu(fileName = "FuseVfxConfig", menuName = "DontBoomMe/UI/引线燃烧特效配置")]
+    public sealed class FuseVfxConfigSO : ScriptableObject
+    {
+        [Header("危急变蓝阈值与状态过渡")]
+        [Range(0.05f, 0.65f)] public float criticalThreshold = 0.30f;
+        [Range(1f, 25f)] public float stateTransitionSpeed = 8f;
+
+        [Header("卡通麻绳燃烧与灰烬 Shader 参数")]
+        [Range(0.01f, 0.25f)] public float ashLength = 0.125f;
+        [Range(0.005f, 0.08f)] public float emberWidth = 0.030f;
+        [Range(0.0f, 0.05f)] public float jaggedNoiseAmp = 0.018f;
+        [Range(2f, 30f)] public float normalFlickerSpeed = 9f;
+        [Range(6f, 50f)] public float criticalFlickerSpeed = 24f;
+        [ColorUsage(true, true)] public Color normalEmberHdrColor = new Color(3.5f, 1.05f, 0.14f, 1f);
+        [ColorUsage(true, true)] public Color criticalEmberHdrColor = new Color(0.32f, 2.95f, 4.4f, 1f);
+        public Color ashColor = new Color(0.18f, 0.18f, 0.20f, 1f);
+
+        [Header("常规红火态参数（修长、高喷射、橙红渐变）")]
+        public FuseFireStateParams normalFire = CreateDefaultNormalFire();
+
+        [Header("危急蓝火态参数（更宽 +25%~40%、更短、更高密、更狂躁）")]
+        public FuseFireStateParams criticalFire = CreateDefaultCriticalFire();
+
+        [Header("飘落灰烬粒子参数")]
+        [Range(5f, 120f)] public float ashNormalEmissionRate = 24f;
+        [Range(10f, 180f)] public float ashCriticalEmissionRate = 52f;
+        [Range(2f, 16f)] public float ashSizeMin = 4.5f;
+        [Range(4f, 20f)] public float ashSizeMax = 8.5f;
+
+        [Header("危急态高频震动（营造爆燃紧迫感）")]
+        [Range(0f, 12f)] public float criticalRopeShakeAmp = 3.2f;
+        [Range(0f, 14f)] public float criticalBurnPointShakeAmp = 4.6f;
+        [Range(10f, 80f)] public float criticalShakeFrequency = 46f;
+
+        [Header("文本配色")]
+        public Color normalSecondsColor = Color.white;
+        public Color criticalSecondsColor = new Color(0.32f, 0.90f, 1.00f, 1f);
+        public Color suddenDeathPromptColor = new Color(1.00f, 0.42f, 0.56f, 1f);
+        public Color normalPromptColor = new Color(0.99f, 0.96f, 0.88f, 1f);
+
+        public static FuseFireStateParams CreateDefaultNormalFire()
+        {
+            var g = new Gradient();
+            g.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(1.00f, 0.98f, 0.80f), 0.00f),
+                    new GradientColorKey(new Color(1.00f, 0.78f, 0.20f), 0.25f),
+                    new GradientColorKey(new Color(1.00f, 0.38f, 0.06f), 0.56f),
+                    new GradientColorKey(new Color(0.72f, 0.09f, 0.02f), 0.84f),
+                    new GradientColorKey(new Color(0.24f, 0.03f, 0.02f), 1.00f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(1.00f, 0.00f),
+                    new GradientAlphaKey(1.00f, 0.55f),
+                    new GradientAlphaKey(0.68f, 0.85f),
+                    new GradientAlphaKey(0.00f, 1.00f)
+                });
+
+            return new FuseFireStateParams
+            {
+                emitterWidth = 26f,
+                emitterHeight = 9f,
+                emissionRate = 290f,
+                startSpeedMin = 150f,
+                startSpeedMax = 235f,
+                lifetimeMin = 0.50f,
+                lifetimeMax = 0.76f,
+                sizeMin = 7.5f,
+                sizeMax = 14.5f,
+                noiseStrength = 15f,
+                noiseFrequency = 1.6f,
+                noiseScrollSpeed = 1.7f,
+                hdrIntensity = 2.40f,
+                colorOverLifetime = g
+            };
+        }
+
+        public static FuseFireStateParams CreateDefaultCriticalFire()
+        {
+            var g = new Gradient();
+            g.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(0.90f, 1.00f, 1.00f), 0.00f),
+                    new GradientColorKey(new Color(0.28f, 0.96f, 1.00f), 0.24f),
+                    new GradientColorKey(new Color(0.06f, 0.60f, 1.00f), 0.56f),
+                    new GradientColorKey(new Color(0.04f, 0.22f, 0.88f), 0.84f),
+                    new GradientColorKey(new Color(0.02f, 0.06f, 0.36f), 1.00f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(1.00f, 0.00f),
+                    new GradientAlphaKey(1.00f, 0.55f),
+                    new GradientAlphaKey(0.72f, 0.85f),
+                    new GradientAlphaKey(0.00f, 1.00f)
+                });
+
+            return new FuseFireStateParams
+            {
+                // 蓝火比红火宽约 +55%（40 vs 26），喷射高度压低约 42%（更宽、更短、更高密、更狂躁）
+                emitterWidth = 40f,
+                emitterHeight = 12f,
+                emissionRate = 520f,
+                startSpeedMin = 120f,
+                startSpeedMax = 178f,
+                lifetimeMin = 0.33f,
+                lifetimeMax = 0.49f,
+                sizeMin = 7.5f,
+                sizeMax = 14.0f,
+                noiseStrength = 44f,
+                noiseFrequency = 4.2f,
+                noiseScrollSpeed = 5.2f,
+                hdrIntensity = 2.85f,
+                colorOverLifetime = g
+            };
+        }
+    }
+}

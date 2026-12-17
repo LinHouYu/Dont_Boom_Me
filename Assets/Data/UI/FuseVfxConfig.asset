@@ -1,0 +1,123 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 052362484811e7348b476dfa93ab41b2, type: 3}
+  m_Name: FuseVfxConfig
+  m_EditorClassIdentifier: Assembly-CSharp::DontBoomMe.UI.FuseVfxConfigSO
+  criticalThreshold: 0.3
+  stateTransitionSpeed: 8
+  ashLength: 0.125
+  emberWidth: 0.03
+  jaggedNoiseAmp: 0.018
+  normalFlickerSpeed: 9
+  criticalFlickerSpeed: 24
+  normalEmberHdrColor: {r: 3.5, g: 1.05, b: 0.14, a: 1}
+  criticalEmberHdrColor: {r: 0.32, g: 2.95, b: 4.4, a: 1}
+  ashColor: {r: 0.18, g: 0.18, b: 0.2, a: 1}
+  normalFire:
+    emitterWidth: 26
+    emitterHeight: 9
+    emissionRate: 290
+    startSpeedMin: 150
+    startSpeedMax: 235
+    lifetimeMin: 0.5
+    lifetimeMax: 0.76
+    sizeMin: 7.5
+    sizeMax: 14.5
+    noiseStrength: 15
+    noiseFrequency: 1.6
+    noiseScrollSpeed: 1.7
+    hdrIntensity: 2.4
+    colorOverLifetime:
+      serializedVersion: 2
+      key0: {r: 1, g: 0.98, b: 0.8, a: 1}
+      key1: {r: 1, g: 0.78, b: 0.2, a: 1}
+      key2: {r: 1, g: 0.38, b: 0.06, a: 0.68}
+      key3: {r: 0.72, g: 0.09, b: 0.02, a: 0}
+      key4: {r: 0.24, g: 0.03, b: 0.02, a: 0}
+      key5: {r: 0, g: 0, b: 0, a: 0}
+      key6: {r: 0, g: 0, b: 0, a: 0}
+      key7: {r: 0, g: 0, b: 0, a: 0}
+      ctime0: 0
+      ctime1: 16384
+      ctime2: 36700
+      ctime3: 55049
+      ctime4: 65535
+      ctime5: 0
+      ctime6: 0
+      ctime7: 0
+      atime0: 0
+      atime1: 36044
+      atime2: 55705
+      atime3: 65535
+      atime4: 0
+      atime5: 0
+      atime6: 0
+      atime7: 0
+      m_Mode: 0
+      m_ColorSpace: -1
+      m_NumColorKeys: 5
+      m_NumAlphaKeys: 4
+  criticalFire:
+    emitterWidth: 40
+    emitterHeight: 12
+    emissionRate: 520
+    startSpeedMin: 120
+    startSpeedMax: 178
+    lifetimeMin: 0.33
+    lifetimeMax: 0.49
+    sizeMin: 7.5
+    sizeMax: 14
+    noiseStrength: 44
+    noiseFrequency: 4.2
+    noiseScrollSpeed: 5.2
+    hdrIntensity: 2.85
+    colorOverLifetime:
+      serializedVersion: 2
+      key0: {r: 0.9, g: 1, b: 1, a: 1}
+      key1: {r: 0.28, g: 0.96, b: 1, a: 1}
+      key2: {r: 0.06, g: 0.6, b: 1, a: 0.72}
+      key3: {r: 0.04, g: 0.22, b: 0.88, a: 0}
+      key4: {r: 0.02, g: 0.06, b: 0.36, a: 0}
+      key5: {r: 0, g: 0, b: 0, a: 0}
+      key6: {r: 0, g: 0, b: 0, a: 0}
+      key7: {r: 0, g: 0, b: 0, a: 0}
+      ctime0: 0
+      ctime1: 15728
+      ctime2: 36700
+      ctime3: 55049
+      ctime4: 65535
+      ctime5: 0
+      ctime6: 0
+      ctime7: 0
+      atime0: 0
+      atime1: 36044
+      atime2: 55705
+      atime3: 65535
+      atime4: 0
+      atime5: 0
+      atime6: 0
+      atime7: 0
+      m_Mode: 0
+      m_ColorSpace: -1
+      m_NumColorKeys: 5
+      m_NumAlphaKeys: 4
+  ashNormalEmissionRate: 24
+  ashCriticalEmissionRate: 52
+  ashSizeMin: 4.5
+  ashSizeMax: 8.5
+  criticalRopeShakeAmp: 3.2
+  criticalBurnPointShakeAmp: 4.6
+  criticalShakeFrequency: 46
+  normalSecondsColor: {r: 1, g: 1, b: 1, a: 1}
+  criticalSecondsColor: {r: 0.32, g: 0.9, b: 1, a: 1}
+  suddenDeathPromptColor: {r: 1, g: 0.42, b: 0.56, a: 1}
+  normalPromptColor: {r: 0.99, g: 0.96, b: 0.88, a: 1}

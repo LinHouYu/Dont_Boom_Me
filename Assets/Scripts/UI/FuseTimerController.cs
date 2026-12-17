@@ -5,40 +5,37 @@ using DontBoomMe.Network;
 namespace DontBoomMe.UI
 {
     /// <summary>
-    /// 底部居中燃烧引线计时器（炸弹猫风格）：
-    /// 位于屏幕底部居中、手牌区域正上方，接收服务端权威 TurnStateSync 后本地平滑递减，
-    /// 引线从右向左燃烧缩短并在燃烧末端实时驱动火花闪烁特效，剩余时间低于危机阈值时变红加速闪烁。
+    /// 底部居中燃烧引线计时器（卡通粗黑边麻绳 + 燃烧灰烬 Shader + 红转蓝像素方块火焰 + 飘落灰烬粒子）：
+    /// 接收服务端权威 TurnStateSync 后本地平滑递减；剩余时间低于 criticalThreshold 时从修长红火切换为
+    /// 更宽、更短、更高密且伴随高频震动的危急蓝火。
     /// </summary>
     public sealed class FuseTimerController : MonoBehaviour
     {
+        private static readonly int ProgressPropId = Shader.PropertyToID("_Progress");
+        private static readonly int CriticalFactorPropId = Shader.PropertyToID("_CriticalFactor");
+        private static readonly int AshLengthPropId = Shader.PropertyToID("_AshLength");
+        private static readonly int EmberWidthPropId = Shader.PropertyToID("_EmberWidth");
+        private static readonly int NoiseAmpPropId = Shader.PropertyToID("_NoiseAmp");
+        private static readonly int ScrollSpeedPropId = Shader.PropertyToID("_ScrollSpeed");
+        private static readonly int NormalEmberColorPropId = Shader.PropertyToID("_NormalEmberColor");
+        private static readonly int CriticalEmberColorPropId = Shader.PropertyToID("_CriticalEmberColor");
+        private static readonly int AshColorPropId = Shader.PropertyToID("_AshColor");
+        private static readonly int HdrIntensityPropId = Shader.PropertyToID("_HdrIntensity");
+
         [Header("核心引用")]
         [SerializeField] private LanNetworkClient networkClient;
+        [SerializeField] private FuseVfxConfigSO vfxConfig;
         [SerializeField] private GameObject timerRoot;
-        [SerializeField] private Image fuseTrackImage;
-        [SerializeField] private Image fuseFillImage;
-        [SerializeField] private RectTransform fuseFillRect;
-        [SerializeField] private RectTransform sparkRect;
-        [SerializeField] private Image sparkOuterGlowImage;
-        [SerializeField] private Image sparkCoreImage;
+        [SerializeField] private RectTransform ropeContainerRect;
+        [SerializeField] private Image cartoonRopeImage;
+        [SerializeField] private RectTransform burnPointRect;
+        [SerializeField] private ParticleSystem pixelFireParticles;
+        [SerializeField] private ParticleSystem fallingAshParticles;
         [SerializeField] private Text turnPromptText;
         [SerializeField] private Text remainingSecondsText;
 
-        [Header("引线与火花视觉参数（可在 Inspector 微调）")]
-        [SerializeField, Range(0.05f, 0.6f)] private float dangerThreshold = 0.30f;
-        [SerializeField] private Color normalFuseColor = new Color(0.95f, 0.72f, 0.34f, 1f);
-        [SerializeField] private Color dangerFuseColor = new Color(0.96f, 0.24f, 0.20f, 1f);
-        [SerializeField] private Color suddenDeathFuseColor = new Color(0.92f, 0.16f, 0.42f, 1f);
-        [SerializeField] private Color normalSparkOuterColor = new Color(1.00f, 0.68f, 0.16f, 0.92f);
-        [SerializeField] private Color dangerSparkOuterColor = new Color(1.00f, 0.22f, 0.14f, 1.00f);
-        [SerializeField] private Color normalSparkCoreColor = new Color(1.00f, 0.98f, 0.80f, 1f);
-        [SerializeField] private Color dangerSparkCoreColor = new Color(1.00f, 0.92f, 0.62f, 1f);
-
-        [Header("火花闪烁与平滑参数（可在 Inspector 微调）")]
-        [SerializeField, Range(2f, 20f)] private float normalFlickerSpeed = 10f;
-        [SerializeField, Range(8f, 40f)] private float dangerFlickerSpeed = 24f;
-        [SerializeField, Range(0.1f, 0.6f)] private float sparkScaleJitter = 0.26f;
-        [SerializeField, Range(1f, 25f)] private float colorSmoothSpeed = 8f;
-        [SerializeField] private Vector2 sparkOffset = Vector2.zero;
+        [Header("燃烧点偏移微调（可在 Inspector 微调）")]
+        [SerializeField] private Vector2 burnPointOffset = new Vector2(0f, 3f);
 
         [Header("离线预览模式（仅未联机时生效，方便本地调参）")]
         [SerializeField] private bool offlinePreviewMode;
@@ -52,7 +49,17 @@ namespace DontBoomMe.UI
         private float _turnDuration = 30f;
         private float _remainingSeconds;
         private bool _wasPreviewMode;
-        private Color _currentFuseColor;
+        private bool _isManualInspectionOverride;
+        private float _criticalBlend;
+
+        private Material _runtimeRopeMaterial;
+        private Material _runtimeFireMaterial;
+        private Vector2 _baseRopeAnchoredPos;
+        private bool _hasCachedBaseRopePos;
+        private bool _lastAppliedCriticalGradient;
+        private bool _gradientInitialized;
+
+        public float CurrentRatio => _turnDuration > 0.001f ? Mathf.Clamp01(_remainingSeconds / _turnDuration) : 0f;
 
         private void Awake()
         {
@@ -61,8 +68,8 @@ namespace DontBoomMe.UI
                 networkClient = FindAnyObjectByType<LanNetworkClient>();
             }
 
-            _currentFuseColor = normalFuseColor;
-            ConfigureFillImageMode();
+            EnsureRuntimeMaterials();
+            CacheBaseLayout();
         }
 
         private void OnEnable()
@@ -74,10 +81,30 @@ namespace DontBoomMe.UI
         private void OnDisable()
         {
             UnbindNetworkEvents();
+            StopAllParticles();
+        }
+
+        private void OnDestroy()
+        {
+            if (_runtimeRopeMaterial != null)
+            {
+                Destroy(_runtimeRopeMaterial);
+            }
+
+            if (_runtimeFireMaterial != null)
+            {
+                Destroy(_runtimeFireMaterial);
+            }
         }
 
         private void Update()
         {
+            if (_isManualInspectionOverride)
+            {
+                UpdateVisuals(Time.unscaledDeltaTime);
+                return;
+            }
+
             bool hasOnlineTurn = networkClient != null && networkClient.IsConnected && networkClient.LatestTurnStateSync != null;
             if (!hasOnlineTurn)
             {
@@ -116,6 +143,104 @@ namespace DontBoomMe.UI
             UpdateVisuals(Time.unscaledDeltaTime);
         }
 
+        /// <summary>
+        /// 供自动化视觉自检工具调用：强制锁定在指定进度并立即应用红/蓝火焰参数与粒子预热。
+        /// </summary>
+        public void SetInspectionState(float normalizedProgress, string promptLabel, float simulateWarmupSeconds = 1.4f)
+        {
+            EnsureRuntimeMaterials();
+            CacheBaseLayout();
+
+            _isManualInspectionOverride = true;
+            _isRunning = true;
+            _turnDuration = 30f;
+            _remainingSeconds = Mathf.Clamp01(normalizedProgress) * _turnDuration;
+            _isSuddenDeath = false;
+            _isLocalPlayerTurn = true;
+            _currentActorName = "自检模式";
+
+            if (timerRoot != null && !timerRoot.activeSelf)
+            {
+                timerRoot.SetActive(true);
+            }
+
+            if (turnPromptText != null && !string.IsNullOrEmpty(promptLabel))
+            {
+                turnPromptText.text = promptLabel;
+            }
+
+            float threshold = vfxConfig != null ? vfxConfig.criticalThreshold : 0.30f;
+            _criticalBlend = normalizedProgress <= threshold ? 1f : 0f;
+            _gradientInitialized = false;
+
+            UpdateVisuals(10f);
+
+            if (simulateWarmupSeconds > 0f)
+            {
+                WarmupParticles(simulateWarmupSeconds);
+            }
+        }
+
+        /// <summary>
+        /// 退出视觉自检覆盖模式，恢复正常网络或离线预览驱动。
+        /// </summary>
+        public void ClearInspectionState()
+        {
+            _isManualInspectionOverride = false;
+            RefreshInitialState();
+        }
+
+        private void WarmupParticles(float seconds)
+        {
+            if (pixelFireParticles != null)
+            {
+                pixelFireParticles.Clear(true);
+                pixelFireParticles.Simulate(seconds, true, true, true);
+                pixelFireParticles.Play(true);
+            }
+
+            if (fallingAshParticles != null)
+            {
+                fallingAshParticles.Clear(true);
+                fallingAshParticles.Simulate(seconds, true, true, true);
+                fallingAshParticles.Play(true);
+            }
+        }
+
+        private void EnsureRuntimeMaterials()
+        {
+            if (cartoonRopeImage != null && _runtimeRopeMaterial == null && cartoonRopeImage.material != null)
+            {
+                _runtimeRopeMaterial = new Material(cartoonRopeImage.material)
+                {
+                    name = "Mat_CartoonFuseBurn_Runtime"
+                };
+                cartoonRopeImage.material = _runtimeRopeMaterial;
+            }
+
+            if (pixelFireParticles != null && _runtimeFireMaterial == null)
+            {
+                var renderer = pixelFireParticles.GetComponent<ParticleSystemRenderer>();
+                if (renderer != null && renderer.sharedMaterial != null)
+                {
+                    _runtimeFireMaterial = new Material(renderer.sharedMaterial)
+                    {
+                        name = "Mat_PixelFireAdditive_Runtime"
+                    };
+                    renderer.material = _runtimeFireMaterial;
+                }
+            }
+        }
+
+        private void CacheBaseLayout()
+        {
+            if (!_hasCachedBaseRopePos && ropeContainerRect != null)
+            {
+                _baseRopeAnchoredPos = ropeContainerRect.anchoredPosition;
+                _hasCachedBaseRopePos = true;
+            }
+        }
+
         private void BindNetworkEvents()
         {
             if (networkClient == null)
@@ -147,6 +272,11 @@ namespace DontBoomMe.UI
 
         private void RefreshInitialState()
         {
+            if (_isManualInspectionOverride)
+            {
+                return;
+            }
+
             if (networkClient != null && networkClient.IsConnected && networkClient.LatestTurnStateSync != null)
             {
                 HandleTurnStateSynced(networkClient.LatestTurnStateSync);
@@ -166,6 +296,11 @@ namespace DontBoomMe.UI
 
         private void HandleTurnStateSynced(TurnStateSyncPayloadDto payload)
         {
+            if (_isManualInspectionOverride)
+            {
+                return;
+            }
+
             if (payload == null)
             {
                 HideTimer();
@@ -197,6 +332,11 @@ namespace DontBoomMe.UI
 
         private void HandleDisconnected(string _)
         {
+            if (_isManualInspectionOverride)
+            {
+                return;
+            }
+
             if (offlinePreviewMode)
             {
                 StartPreviewLoop();
@@ -209,7 +349,10 @@ namespace DontBoomMe.UI
 
         private void HandleKicked(string _)
         {
-            HideTimer();
+            if (!_isManualInspectionOverride)
+            {
+                HideTimer();
+            }
         }
 
         private void StartPreviewLoop()
@@ -233,9 +376,23 @@ namespace DontBoomMe.UI
         private void HideTimer()
         {
             _isRunning = false;
+            StopAllParticles();
             if (timerRoot != null)
             {
                 timerRoot.SetActive(false);
+            }
+        }
+
+        private void StopAllParticles()
+        {
+            if (pixelFireParticles != null && pixelFireParticles.isPlaying)
+            {
+                pixelFireParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            }
+
+            if (fallingAshParticles != null && fallingAshParticles.isPlaying)
+            {
+                fallingAshParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             }
         }
 
@@ -248,130 +405,233 @@ namespace DontBoomMe.UI
 
             string multiTurnTag = turnsRemaining > 1 ? $" x{turnsRemaining}" : string.Empty;
             string modeTag = _isSuddenDeath ? " · 死斗" : string.Empty;
+            turnPromptText.text = _isLocalPlayerTurn
+                ? $"你的回合{multiTurnTag}{modeTag}"
+                : $"{_currentActorName} 思考中{multiTurnTag}{modeTag}";
 
-            if (_isLocalPlayerTurn)
+            if (vfxConfig != null)
             {
-                turnPromptText.text = $"你的回合{multiTurnTag}{modeTag}";
-            }
-            else
-            {
-                turnPromptText.text = $"{_currentActorName} 思考中{multiTurnTag}{modeTag}";
+                turnPromptText.color = _isSuddenDeath ? vfxConfig.suddenDeathPromptColor : vfxConfig.normalPromptColor;
             }
         }
 
         private void UpdateVisuals(float dt)
         {
-            float ratio = _turnDuration > 0.001f ? Mathf.Clamp01(_remainingSeconds / _turnDuration) : 0f;
-            bool isDanger = ratio <= dangerThreshold;
+            float ratio = CurrentRatio;
+            float threshold = vfxConfig != null ? vfxConfig.criticalThreshold : 0.30f;
+            bool isCritical = ratio <= threshold;
 
-            if (fuseFillImage != null)
+            float blendSpeed = vfxConfig != null ? vfxConfig.stateTransitionSpeed : 8f;
+            float targetBlend = isCritical ? 1f : 0f;
+            float lerpT = dt >= 1f ? 1f : (1f - Mathf.Exp(-Mathf.Max(1f, blendSpeed) * dt));
+            _criticalBlend = Mathf.Lerp(_criticalBlend, targetBlend, lerpT);
+
+            ApplyRopeShaderParams(ratio);
+            UpdateSecondsText(isCritical);
+            UpdateBurnPointAndShake(ratio);
+            UpdateFireParticles(ratio, isCritical);
+            UpdateAshParticles(ratio);
+        }
+
+        private void ApplyRopeShaderParams(float ratio)
+        {
+            Material mat = _runtimeRopeMaterial != null
+                ? _runtimeRopeMaterial
+                : (cartoonRopeImage != null ? cartoonRopeImage.material : null);
+            if (mat == null)
             {
-                fuseFillImage.fillAmount = ratio;
+                return;
+            }
 
-                Color targetColor = isDanger
-                    ? dangerFuseColor
-                    : (_isSuddenDeath ? suddenDeathFuseColor : normalFuseColor);
+            mat.SetFloat(ProgressPropId, ratio);
+            mat.SetFloat(CriticalFactorPropId, _criticalBlend);
 
-                if (isDanger)
+            if (vfxConfig != null)
+            {
+                mat.SetFloat(AshLengthPropId, vfxConfig.ashLength);
+                mat.SetFloat(EmberWidthPropId, vfxConfig.emberWidth);
+                mat.SetFloat(NoiseAmpPropId, vfxConfig.jaggedNoiseAmp);
+                mat.SetFloat(ScrollSpeedPropId, Mathf.Lerp(vfxConfig.normalFlickerSpeed, vfxConfig.criticalFlickerSpeed, _criticalBlend));
+                mat.SetColor(NormalEmberColorPropId, vfxConfig.normalEmberHdrColor);
+                mat.SetColor(CriticalEmberColorPropId, vfxConfig.criticalEmberHdrColor);
+                mat.SetColor(AshColorPropId, vfxConfig.ashColor);
+            }
+        }
+
+        private void UpdateSecondsText(bool isCritical)
+        {
+            if (remainingSecondsText == null)
+            {
+                return;
+            }
+
+            remainingSecondsText.text = $"{Mathf.CeilToInt(_remainingSeconds)}s";
+            if (vfxConfig != null)
+            {
+                remainingSecondsText.color = isCritical ? vfxConfig.criticalSecondsColor : vfxConfig.normalSecondsColor;
+            }
+            else
+            {
+                remainingSecondsText.color = isCritical ? new Color(0.32f, 0.90f, 1.00f, 1f) : Color.white;
+            }
+        }
+
+        private void UpdateBurnPointAndShake(float ratio)
+        {
+            if (cartoonRopeImage == null || burnPointRect == null)
+            {
+                return;
+            }
+
+            Rect ropeRect = cartoonRopeImage.rectTransform.rect;
+            float tipX = ropeRect.xMin + ropeRect.width * ratio;
+
+            Vector2 ropeShake = Vector2.zero;
+            Vector2 burnShake = Vector2.zero;
+
+            if (_criticalBlend > 0.01f && vfxConfig != null)
+            {
+                float freq = vfxConfig.criticalShakeFrequency;
+                float t = Time.unscaledTime * freq;
+                float sx = Mathf.Sin(t * 1.13f) + 0.5f * Mathf.Cos(t * 2.41f);
+                float sy = Mathf.Cos(t * 1.37f) + 0.5f * Mathf.Sin(t * 2.17f);
+
+                ropeShake = new Vector2(sx * 0.45f, sy * 0.75f) * (vfxConfig.criticalRopeShakeAmp * _criticalBlend);
+                burnShake = new Vector2(sx * 0.85f, sy * 0.85f) * (vfxConfig.criticalBurnPointShakeAmp * _criticalBlend);
+            }
+
+            if (ropeContainerRect != null && _hasCachedBaseRopePos)
+            {
+                ropeContainerRect.anchoredPosition = _baseRopeAnchoredPos + ropeShake;
+            }
+
+            burnPointRect.anchoredPosition = new Vector2(tipX + burnPointOffset.x + burnShake.x, burnPointOffset.y + burnShake.y);
+        }
+
+        private void UpdateFireParticles(float ratio, bool isCritical)
+        {
+            if (pixelFireParticles == null)
+            {
+                return;
+            }
+
+            bool active = ratio > 0.005f;
+            if (!active)
+            {
+                if (pixelFireParticles.isPlaying)
                 {
-                    float dangerPulse = 0.72f + 0.28f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * dangerFlickerSpeed * 0.5f));
-                    targetColor = Color.Lerp(targetColor, Color.white, (1f - dangerPulse) * 0.35f);
+                    pixelFireParticles.Stop(true, ParticleSystemStopBehavior.StopEmitting);
                 }
-
-                float lerpT = 1f - Mathf.Exp(-Mathf.Max(1f, colorSmoothSpeed) * dt);
-                _currentFuseColor = Color.Lerp(_currentFuseColor, targetColor, lerpT);
-                fuseFillImage.color = _currentFuseColor;
-            }
-
-            if (remainingSecondsText != null)
-            {
-                remainingSecondsText.text = $"{Mathf.CeilToInt(_remainingSeconds)}s";
-                remainingSecondsText.color = isDanger ? dangerFuseColor : Color.white;
-            }
-
-            UpdateSparkVisual(ratio, isDanger);
-        }
-
-        private void UpdateSparkVisual(float ratio, bool isDanger)
-        {
-            if (sparkRect == null || fuseFillRect == null)
-            {
                 return;
             }
 
-            bool showSpark = ratio > 0.005f;
-            if (sparkRect.gameObject.activeSelf != showSpark)
+            if (!pixelFireParticles.isPlaying)
             {
-                sparkRect.gameObject.SetActive(showSpark);
+                pixelFireParticles.Play(true);
             }
 
-            if (!showSpark)
+            FuseFireStateParams red = vfxConfig != null ? vfxConfig.normalFire : FuseVfxConfigSO.CreateDefaultNormalFire();
+            FuseFireStateParams blue = vfxConfig != null ? vfxConfig.criticalFire : FuseVfxConfigSO.CreateDefaultCriticalFire();
+            float k = _criticalBlend;
+
+            var main = pixelFireParticles.main;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(
+                Mathf.Lerp(red.lifetimeMin, blue.lifetimeMin, k),
+                Mathf.Lerp(red.lifetimeMax, blue.lifetimeMax, k));
+            main.startSpeed = new ParticleSystem.MinMaxCurve(
+                Mathf.Lerp(red.startSpeedMin, blue.startSpeedMin, k),
+                Mathf.Lerp(red.startSpeedMax, blue.startSpeedMax, k));
+            main.startSize = new ParticleSystem.MinMaxCurve(
+                Mathf.Lerp(red.sizeMin, blue.sizeMin, k),
+                Mathf.Lerp(red.sizeMax, blue.sizeMax, k));
+
+            var emission = pixelFireParticles.emission;
+            emission.rateOverTime = Mathf.Lerp(red.emissionRate, blue.emissionRate, k);
+
+            var shape = pixelFireParticles.shape;
+            shape.scale = new Vector3(
+                Mathf.Lerp(red.emitterWidth, blue.emitterWidth, k),
+                Mathf.Lerp(red.emitterHeight, blue.emitterHeight, k),
+                1f);
+
+            var noise = pixelFireParticles.noise;
+            noise.enabled = true;
+            noise.strength = Mathf.Lerp(red.noiseStrength, blue.noiseStrength, k);
+            noise.frequency = Mathf.Lerp(red.noiseFrequency, blue.noiseFrequency, k);
+            noise.scrollSpeed = Mathf.Lerp(red.noiseScrollSpeed, blue.noiseScrollSpeed, k);
+
+            if (_runtimeFireMaterial != null)
             {
-                return;
+                _runtimeFireMaterial.SetFloat(HdrIntensityPropId, Mathf.Lerp(red.hdrIntensity, blue.hdrIntensity, k));
             }
 
-            Rect rect = fuseFillRect.rect;
-            float tipX = rect.xMin + rect.width * ratio;
-            sparkRect.anchoredPosition = new Vector2(tipX + sparkOffset.x, sparkOffset.y);
-
-            float speed = isDanger ? dangerFlickerSpeed : normalFlickerSpeed;
-            float t = Time.unscaledTime * speed;
-            float waveA = Mathf.Sin(t);
-            float waveB = Mathf.Cos(t * 1.73f);
-            float scaleBoost = isDanger ? 1.24f : 1.0f;
-            float dynamicScale = scaleBoost + (waveA * 0.6f + waveB * 0.4f) * sparkScaleJitter;
-
-            sparkRect.localScale = new Vector3(dynamicScale, dynamicScale, 1f);
-            sparkRect.localRotation = Quaternion.Euler(0f, 0f, waveB * (isDanger ? 26f : 14f));
-
-            if (sparkOuterGlowImage != null)
+            if (!_gradientInitialized || _lastAppliedCriticalGradient != isCritical)
             {
-                Color outer = isDanger ? dangerSparkOuterColor : normalSparkOuterColor;
-                outer.a = Mathf.Clamp01(0.75f + 0.25f * waveA);
-                sparkOuterGlowImage.color = outer;
-            }
-
-            if (sparkCoreImage != null)
-            {
-                Color core = isDanger ? dangerSparkCoreColor : normalSparkCoreColor;
-                core.a = Mathf.Clamp01(0.85f + 0.15f * waveB);
-                sparkCoreImage.color = core;
+                _gradientInitialized = true;
+                _lastAppliedCriticalGradient = isCritical;
+                var col = pixelFireParticles.colorOverLifetime;
+                col.enabled = true;
+                Gradient targetGrad = isCritical ? blue.colorOverLifetime : red.colorOverLifetime;
+                if (targetGrad != null)
+                {
+                    col.color = new ParticleSystem.MinMaxGradient(targetGrad);
+                }
             }
         }
 
-        private void ConfigureFillImageMode()
+        private void UpdateAshParticles(float ratio)
         {
-            if (fuseFillImage == null)
+            if (fallingAshParticles == null)
             {
                 return;
             }
 
-            fuseFillImage.type = Image.Type.Filled;
-            fuseFillImage.fillMethod = Image.FillMethod.Horizontal;
-            fuseFillImage.fillOrigin = (int)Image.OriginHorizontal.Left;
+            bool active = ratio > 0.005f;
+            if (!active)
+            {
+                if (fallingAshParticles.isPlaying)
+                {
+                    fallingAshParticles.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+                }
+                return;
+            }
+
+            if (!fallingAshParticles.isPlaying)
+            {
+                fallingAshParticles.Play(true);
+            }
+
+            if (vfxConfig != null)
+            {
+                var emission = fallingAshParticles.emission;
+                emission.rateOverTime = Mathf.Lerp(vfxConfig.ashNormalEmissionRate, vfxConfig.ashCriticalEmissionRate, _criticalBlend);
+
+                var main = fallingAshParticles.main;
+                main.startSize = new ParticleSystem.MinMaxCurve(vfxConfig.ashSizeMin, vfxConfig.ashSizeMax);
+            }
         }
 
 #if UNITY_EDITOR
         public void EditorBindReferences(
             LanNetworkClient client,
+            FuseVfxConfigSO config,
             GameObject root,
-            Image trackImg,
-            Image fillImg,
-            RectTransform fillRect,
-            RectTransform spark,
-            Image sparkOuter,
-            Image sparkCore,
+            RectTransform ropeContainer,
+            Image ropeImg,
+            RectTransform burnPoint,
+            ParticleSystem firePs,
+            ParticleSystem ashPs,
             Text promptText,
             Text secondsText)
         {
             networkClient = client;
+            vfxConfig = config;
             timerRoot = root;
-            fuseTrackImage = trackImg;
-            fuseFillImage = fillImg;
-            fuseFillRect = fillRect;
-            sparkRect = spark;
-            sparkOuterGlowImage = sparkOuter;
-            sparkCoreImage = sparkCore;
+            ropeContainerRect = ropeContainer;
+            cartoonRopeImage = ropeImg;
+            burnPointRect = burnPoint;
+            pixelFireParticles = firePs;
+            fallingAshParticles = ashPs;
             turnPromptText = promptText;
             remainingSecondsText = secondsText;
         }
