@@ -51,13 +51,26 @@ namespace DontBoomMe.Card.Table
         [Tooltip("出牌 3D 抛物线的最高拱起高度")]
         [SerializeField, Range(0f, 4f)] private float playArcHeight = 1.1f;
 
+        [Header("单机测试牌库计数（用于离线炸弹概率饼状图）")]
+        [Tooltip("单机模式下默认总牌库张数")]
+        [SerializeField, Min(1)] private int offlineInitialDeckCount = 56;
+        [Tooltip("单机模式下默认牌库内炸弹张数")]
+        [SerializeField, Min(0)] private int offlineInitialBombCount = 4;
+
         private Coroutine openingDealRoutine;
         private readonly List<CardDataSO> reusableRandomCandidates = new();
+        private int offlineRemainingDeckCount;
+        private int offlineRemainingBombCount;
 
         public bool IsDealingOpeningHand => openingDealRoutine != null;
+        public int OfflineRemainingDeckCount => offlineRemainingDeckCount;
+        public int OfflineRemainingBombCount => offlineRemainingBombCount;
+        public event System.Action<int, int> OnOfflineDeckStateChanged;
 
         private void Awake()
         {
+            ResetOfflineDeckCounts();
+
             if (handLayout == null)
             {
                 handLayout = FindAnyObjectByType<HandLayoutController>();
@@ -97,6 +110,7 @@ namespace DontBoomMe.Card.Table
                 handLayout.ClearHand();
             }
 
+            ResetOfflineDeckCounts();
             openingDealRoutine = StartCoroutine(OpeningDealCoroutine());
         }
 
@@ -241,6 +255,8 @@ namespace DontBoomMe.Card.Table
                 startRot = DeckPileController.GetFaceDownLocalRotation(0f);
             }
 
+            ConsumeOfflineDeckCard(data);
+
             return handLayout.AddCardFromWorldPose(
                 data,
                 startPos,
@@ -279,6 +295,31 @@ namespace DontBoomMe.Card.Table
             }
 
             return reusableRandomCandidates[Random.Range(0, reusableRandomCandidates.Count)];
+        }
+
+        private void ResetOfflineDeckCounts()
+        {
+            offlineRemainingDeckCount = Mathf.Max(1, offlineInitialDeckCount);
+            offlineRemainingBombCount = Mathf.Clamp(offlineInitialBombCount, 0, offlineRemainingDeckCount);
+            OnOfflineDeckStateChanged?.Invoke(offlineRemainingBombCount, offlineRemainingDeckCount);
+        }
+
+        private void ConsumeOfflineDeckCard(CardDataSO drawnCard)
+        {
+            if (offlineRemainingDeckCount <= 1)
+            {
+                ResetOfflineDeckCounts();
+                return;
+            }
+
+            offlineRemainingDeckCount = Mathf.Max(0, offlineRemainingDeckCount - 1);
+            if (drawnCard != null && drawnCard == explodeCardData && offlineRemainingBombCount > 0)
+            {
+                offlineRemainingBombCount--;
+            }
+
+            offlineRemainingBombCount = Mathf.Min(offlineRemainingBombCount, offlineRemainingDeckCount);
+            OnOfflineDeckStateChanged?.Invoke(offlineRemainingBombCount, offlineRemainingDeckCount);
         }
 
 #if UNITY_EDITOR

@@ -5,6 +5,8 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
+using DontBoomMe.Card.Layout;
+using DontBoomMe.Card.Table;
 using DontBoomMe.Debugging;
 using DontBoomMe.Network;
 using DontBoomMe.UI;
@@ -19,6 +21,9 @@ namespace DontBoomMe.EditorTools
     public static class FuseVfxSetup
     {
         private const string RopeTexturePath = "Assets/Art/UI/Fuse_CartoonRope.png";
+        private const string BombPieBaseTexturePath = "Assets/Art/UI/UI_PixelBombPieBase.png";
+        private const string BombPieSliceTexturePath = "Assets/Art/UI/UI_PixelBombPieSlice.png";
+        private const string BombPieRingTexturePath = "Assets/Art/UI/UI_PixelBombPieRing.png";
         private const string PixelSquareTexturePath = "Assets/Art/Textures/Tex_PixelSquare.png";
         private const string RopeMaterialPath = "Assets/Art/Materials/Mat_CartoonFuseBurn.mat";
         private const string FireMaterialPath = "Assets/Art/Materials/Mat_PixelFireAdditive.mat";
@@ -36,6 +41,9 @@ namespace DontBoomMe.EditorTools
             EnsureFolders();
 
             Sprite ropeSprite = GenerateCartoonRopeTexture();
+            Sprite pieBaseSprite = GeneratePixelBombPieBaseTexture();
+            Sprite pieSliceSprite = GeneratePixelBombPieSliceTexture();
+            Sprite pieRingSprite = GeneratePixelBombPieRingTexture();
             Texture2D pixelSquareTex = GeneratePixelSquareTexture();
 
             Material ropeMat = CreateOrUpdateMaterial(
@@ -80,7 +88,8 @@ namespace DontBoomMe.EditorTools
 
             ConfigureCameraAndBloom(mainCam, bloomProfile);
             RemoveLegacyOverlayFuse();
-            BuildFuseCanvasHierarchy(mainCam, config, ropeSprite, ropeMat, fireMat, ashMat);
+            BuildFuseCanvasHierarchy(mainCam, config, ropeSprite, pieBaseSprite, pieSliceSprite, pieRingSprite, ropeMat, fireMat, ashMat);
+            ApplyNonOverlappingTableLayout();
             AttachDebugMatchScreenshot();
 
             EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
@@ -206,6 +215,204 @@ namespace DontBoomMe.EditorTools
             }
 
             return AssetDatabase.LoadAssetAtPath<Sprite>(RopeTexturePath);
+        }
+
+        private static Sprite GeneratePixelBombPieBaseTexture()
+        {
+            const int grid = 32;
+            const int scale = 4;
+            const int size = grid * scale;
+            var pixels = new Color32[size * size];
+
+            Color32 transparent = new Color32(0, 0, 0, 0);
+            Color32 safeMain = new Color32(198, 238, 192, 255);      // 卡通浅薄荷安全底色
+            Color32 safeHighlight = new Color32(236, 252, 224, 255); // 左上像素高光
+            Color32 safeShadow = new Color32(154, 204, 152, 255);    // 右下像素阴影
+            Color32 capMetal = new Color32(118, 124, 138, 255);      // 顶部炸弹引信帽
+            Color32 capLight = new Color32(174, 182, 198, 255);
+            Color32 fuseStub = new Color32(216, 158, 72, 255);       // 顶部小引信头
+
+            const float cx = 15.5f;
+            const float cy = 13.5f;
+            const float innerR = 11.4f;
+
+            for (int gy = 0; gy < grid; gy++)
+            {
+                for (int gx = 0; gx < grid; gx++)
+                {
+                    Color32 col = transparent;
+                    float dx = gx - cx;
+                    float dy = gy - cy;
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
+
+                    if (dist <= innerR)
+                    {
+                        if (dx < -2f && dy > 2.5f && dist > 6.5f && dist < 10.2f)
+                        {
+                            col = safeHighlight;
+                        }
+                        else if (dy < -5.5f || (dx > 5.5f && dy < 1f))
+                        {
+                            col = safeShadow;
+                        }
+                        else
+                        {
+                            col = safeMain;
+                        }
+                    }
+                    else if (gy >= 25 && gy <= 27 && gx >= 12 && gx <= 19)
+                    {
+                        col = gx <= 14 ? capLight : capMetal;
+                    }
+                    else if (gy >= 28 && gy <= 30 && gx >= 15 && gx <= 17)
+                    {
+                        col = fuseStub;
+                    }
+
+                    FillPixelBlock(pixels, size, gx, gy, scale, col);
+                }
+            }
+
+            return SaveCrispPixelSprite(pixels, size, size, BombPieBaseTexturePath);
+        }
+
+        private static Sprite GeneratePixelBombPieSliceTexture()
+        {
+            const int grid = 32;
+            const int scale = 4;
+            const int size = grid * scale;
+            var pixels = new Color32[size * size];
+
+            Color32 transparent = new Color32(0, 0, 0, 0);
+            Color32 white = new Color32(255, 255, 255, 255);
+
+            const float cx = 15.5f;
+            const float cy = 13.5f;
+            const float sliceR = 11.4f;
+
+            for (int gy = 0; gy < grid; gy++)
+            {
+                for (int gx = 0; gx < grid; gx++)
+                {
+                    float dx = gx - cx;
+                    float dy = gy - cy;
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                    Color32 col = dist <= sliceR ? white : transparent;
+                    FillPixelBlock(pixels, size, gx, gy, scale, col);
+                }
+            }
+
+            return SaveCrispPixelSprite(pixels, size, size, BombPieSliceTexturePath);
+        }
+
+        private static Sprite GeneratePixelBombPieRingTexture()
+        {
+            const int grid = 32;
+            const int scale = 4;
+            const int size = grid * scale;
+            var pixels = new Color32[size * size];
+
+            Color32 transparent = new Color32(0, 0, 0, 0);
+            Color32 outlineBlack = new Color32(18, 13, 12, 255);
+            Color32 capHighlight = new Color32(236, 240, 248, 255);
+            Color32 sparkYellow = new Color32(255, 224, 92, 255);
+            Color32 sparkOrange = new Color32(255, 118, 42, 255);
+            Color32 centerDisc = new Color32(24, 18, 16, 178); // 中心暗底圆，确保百分比清晰可读
+
+            const float cx = 15.5f;
+            const float cy = 13.5f;
+            const float innerR = 11.1f;
+            const float outerR = 13.2f;
+            const float centerDiscR = 6.2f;
+
+            for (int gy = 0; gy < grid; gy++)
+            {
+                for (int gx = 0; gx < grid; gx++)
+                {
+                    Color32 col = transparent;
+                    float dx = gx - cx;
+                    float dy = gy - cy;
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
+
+                    // 粗黑卡通像素外圈
+                    if (dist > innerR && dist <= outerR)
+                    {
+                        col = outlineBlack;
+                    }
+                    // 中心半透明深色像素小圆托底
+                    else if (dist <= centerDiscR)
+                    {
+                        col = dist > centerDiscR - 0.9f ? outlineBlack : centerDisc;
+                    }
+                    // 顶部炸弹金属帽黑色描边
+                    else if ((gy == 25 || gy == 28) && gx >= 11 && gx <= 20)
+                    {
+                        col = outlineBlack;
+                    }
+                    else if ((gy == 26 || gy == 27) && (gx == 11 || gx == 20))
+                    {
+                        col = outlineBlack;
+                    }
+                    else if (gy == 26 && gx == 13)
+                    {
+                        col = capHighlight;
+                    }
+                    // 顶部小引信火花点缀
+                    else if (gy == 30 && gx == 17)
+                    {
+                        col = sparkYellow;
+                    }
+                    else if ((gy == 31 && (gx == 16 || gx == 18)) || (gy == 29 && gx == 18))
+                    {
+                        col = sparkOrange;
+                    }
+
+                    FillPixelBlock(pixels, size, gx, gy, scale, col);
+                }
+            }
+
+            return SaveCrispPixelSprite(pixels, size, size, BombPieRingTexturePath);
+        }
+
+        private static void FillPixelBlock(Color32[] pixels, int texSize, int gx, int gy, int scale, Color32 color)
+        {
+            int startX = gx * scale;
+            int startY = gy * scale;
+            for (int py = 0; py < scale; py++)
+            {
+                int row = (startY + py) * texSize + startX;
+                for (int px = 0; px < scale; px++)
+                {
+                    pixels[row + px] = color;
+                }
+            }
+        }
+
+        private static Sprite SaveCrispPixelSprite(Color32[] pixels, int width, int height, string assetPath)
+        {
+            var tex = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            tex.SetPixels32(pixels);
+            tex.Apply();
+
+            string fullPath = Path.GetFullPath(assetPath);
+            File.WriteAllBytes(fullPath, tex.EncodeToPNG());
+            Object.DestroyImmediate(tex);
+
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+            var importer = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+            if (importer != null)
+            {
+                importer.textureType = TextureImporterType.Sprite;
+                importer.spriteImportMode = SpriteImportMode.Single;
+                importer.filterMode = FilterMode.Point;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                importer.mipmapEnabled = false;
+                importer.alphaIsTransparency = true;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.SaveAndReimport();
+            }
+
+            return AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
         }
 
         private static Texture2D GeneratePixelSquareTexture()
@@ -358,6 +565,9 @@ namespace DontBoomMe.EditorTools
             Camera mainCam,
             FuseVfxConfigSO config,
             Sprite ropeSprite,
+            Sprite pieBaseSprite,
+            Sprite pieSliceSprite,
+            Sprite pieRingSprite,
             Material ropeMat,
             Material fireMat,
             Material ashMat)
@@ -388,22 +598,43 @@ namespace DontBoomMe.EditorTools
 
             Font chineseFont = AssetDatabase.LoadAssetAtPath<Font>(FontAssetPath);
             LanNetworkClient networkClient = Object.FindAnyObjectByType<LanNetworkClient>();
+            CardDealFlow cardDealFlow = Object.FindAnyObjectByType<CardDealFlow>();
 
+            // 左下角一体式状态组：严格落在手牌扇形左侧空白区域（6张手牌+拿起推开邻牌也不遮挡）
+            GameObject cornerGroupObj = new GameObject("左下角状态组", typeof(RectTransform));
+            cornerGroupObj.transform.SetParent(canvasObj.transform, false);
+            RectTransform cornerRt = cornerGroupObj.GetComponent<RectTransform>();
+            cornerRt.anchorMin = new Vector2(0f, 0f);
+            cornerRt.anchorMax = new Vector2(0f, 0f);
+            cornerRt.pivot = new Vector2(0f, 0f);
+            cornerRt.anchoredPosition = new Vector2(22f, 28f);
+            cornerRt.sizeDelta = new Vector2(226f, 292f);
+
+            // 一、上方：卡通像素圆形炸弹概率饼状图
+            BuildBombProbabilityPieWidget(
+                cornerGroupObj.transform,
+                networkClient,
+                cardDealFlow,
+                chineseFont,
+                pieBaseSprite,
+                pieSliceSprite,
+                pieRingSprite);
+
+            // 二、下方紧贴：紧凑型横向燃烧引线计时器（保留向右水平喷射红/蓝像素火焰 + 掉落灰烬）
             GameObject timerObj = new GameObject(
                 "底部引线计时器",
                 typeof(RectTransform),
                 typeof(FuseTimerController));
-            timerObj.transform.SetParent(canvasObj.transform, false);
+            timerObj.transform.SetParent(cornerGroupObj.transform, false);
 
             RectTransform timerRt = timerObj.GetComponent<RectTransform>();
-            timerRt.anchorMin = new Vector2(0.5f, 0f);
-            timerRt.anchorMax = new Vector2(0.5f, 0f);
-            timerRt.pivot = new Vector2(0.5f, 0f);
-            // 方案 B：紧贴屏幕最底边（留 12px 安全边距），整体位于静止手牌（Y≈126）正下方不遮挡手牌
-            timerRt.anchoredPosition = new Vector2(0f, 12f);
-            timerRt.sizeDelta = new Vector2(720f, 74f);
+            timerRt.anchorMin = new Vector2(0f, 0f);
+            timerRt.anchorMax = new Vector2(0f, 0f);
+            timerRt.pivot = new Vector2(0f, 0f);
+            timerRt.anchoredPosition = new Vector2(0f, 0f);
+            timerRt.sizeDelta = new Vector2(214f, 62f);
 
-            // 1. 回合提示行（置于麻绳正下方，避免被向上喷射的像素火焰遮挡）
+            // 1. 回合提示行（置于麻绳正下方，简洁醒目）
             GameObject headerObj = new GameObject("回合提示行", typeof(RectTransform));
             headerObj.transform.SetParent(timerObj.transform, false);
             RectTransform headerRt = headerObj.GetComponent<RectTransform>();
@@ -411,29 +642,29 @@ namespace DontBoomMe.EditorTools
             headerRt.anchorMax = new Vector2(1f, 0f);
             headerRt.pivot = new Vector2(0.5f, 0f);
             headerRt.anchoredPosition = new Vector2(0f, 0f);
-            headerRt.sizeDelta = new Vector2(-40f, 28f);
+            headerRt.sizeDelta = new Vector2(-10f, 24f);
 
-            Text promptText = CreateStyledText(headerObj.transform, "回合提示文本", "你的回合", chineseFont, 22, CreamColor, TextAnchor.MiddleLeft);
+            Text promptText = CreateStyledText(headerObj.transform, "回合提示文本", "你的回合", chineseFont, 18, CreamColor, TextAnchor.MiddleLeft);
             promptText.rectTransform.anchorMin = new Vector2(0f, 0f);
-            promptText.rectTransform.anchorMax = new Vector2(0.75f, 1f);
+            promptText.rectTransform.anchorMax = new Vector2(0.68f, 1f);
             promptText.rectTransform.offsetMin = Vector2.zero;
             promptText.rectTransform.offsetMax = Vector2.zero;
 
-            Text secondsText = CreateStyledText(headerObj.transform, "剩余秒数文本", "30s", chineseFont, 24, Color.white, TextAnchor.MiddleRight);
-            secondsText.rectTransform.anchorMin = new Vector2(0.75f, 0f);
+            Text secondsText = CreateStyledText(headerObj.transform, "剩余秒数文本", "30s", chineseFont, 20, Color.white, TextAnchor.MiddleRight);
+            secondsText.rectTransform.anchorMin = new Vector2(0.68f, 0f);
             secondsText.rectTransform.anchorMax = new Vector2(1f, 1f);
             secondsText.rectTransform.offsetMin = Vector2.zero;
             secondsText.rectTransform.offsetMax = Vector2.zero;
 
-            // 2. 麻绳容器（位于提示行上方，危急态高频震动目标）
+            // 2. 麻绳容器（紧凑宽度 192px，火焰向右烧也不会触碰右侧手牌）
             GameObject ropeContainerObj = new GameObject("麻绳容器", typeof(RectTransform));
             ropeContainerObj.transform.SetParent(timerObj.transform, false);
             RectTransform ropeContainerRt = ropeContainerObj.GetComponent<RectTransform>();
-            ropeContainerRt.anchorMin = new Vector2(0.5f, 1f);
-            ropeContainerRt.anchorMax = new Vector2(0.5f, 1f);
-            ropeContainerRt.pivot = new Vector2(0.5f, 1f);
-            ropeContainerRt.anchoredPosition = new Vector2(0f, 0f);
-            ropeContainerRt.sizeDelta = new Vector2(680f, 42f);
+            ropeContainerRt.anchorMin = new Vector2(0f, 1f);
+            ropeContainerRt.anchorMax = new Vector2(0f, 1f);
+            ropeContainerRt.pivot = new Vector2(0f, 1f);
+            ropeContainerRt.anchoredPosition = new Vector2(4f, 0f);
+            ropeContainerRt.sizeDelta = new Vector2(192f, 30f);
 
             // 3. 卡通麻绳条（粗黑边编织麻绳 + 燃烧灰烬 Shader）
             GameObject ropeObj = new GameObject("卡通麻绳条", typeof(RectTransform), typeof(Image));
@@ -461,11 +692,13 @@ namespace DontBoomMe.EditorTools
             burnPointRt.sizeDelta = new Vector2(10f, 10f);
             burnPointRt.anchoredPosition = Vector2.zero;
 
-            // 5. 像素火焰粒子（红转蓝无羽化像素方块火焰）
+            // 5. 像素火焰粒子（按紧凑引线等比缩放 0.60，保留水平向右红转蓝质感）
             ParticleSystem firePs = CreatePixelFireParticles(burnPointObj.transform, fireMat, config);
+            firePs.transform.localScale = Vector3.one * 0.60f;
 
             // 6. 飘落灰烬粒子（深灰炭化像素方块）
             ParticleSystem ashPs = CreateFallingAshParticles(burnPointObj.transform, ashMat, config);
+            ashPs.transform.localScale = Vector3.one * 0.60f;
 
             FuseTimerController controller = timerObj.GetComponent<FuseTimerController>();
             controller.EditorBindReferences(
@@ -479,6 +712,145 @@ namespace DontBoomMe.EditorTools
                 ashPs,
                 promptText,
                 secondsText);
+        }
+
+        private static void BuildBombProbabilityPieWidget(
+            Transform parent,
+            LanNetworkClient networkClient,
+            CardDealFlow cardDealFlow,
+            Font chineseFont,
+            Sprite baseSprite,
+            Sprite sliceSprite,
+            Sprite ringSprite)
+        {
+            GameObject pieRootObj = new GameObject(
+                "炸弹概率饼图",
+                typeof(RectTransform),
+                typeof(BombProbabilityPieController));
+            pieRootObj.transform.SetParent(parent, false);
+            RectTransform pieRootRt = pieRootObj.GetComponent<RectTransform>();
+            pieRootRt.anchorMin = new Vector2(0.5f, 1f);
+            pieRootRt.anchorMax = new Vector2(0.5f, 1f);
+            pieRootRt.pivot = new Vector2(0.5f, 1f);
+            pieRootRt.anchoredPosition = new Vector2(-6f, 0f);
+            pieRootRt.sizeDelta = new Vector2(190f, 218f);
+
+            // 顶部卡通像素小标题
+            Text titleText = CreateStyledText(pieRootObj.transform, "炸弹概率标题", "炸弹概率", chineseFont, 20, CreamColor, TextAnchor.MiddleCenter);
+            titleText.rectTransform.anchorMin = new Vector2(0.5f, 1f);
+            titleText.rectTransform.anchorMax = new Vector2(0.5f, 1f);
+            titleText.rectTransform.pivot = new Vector2(0.5f, 1f);
+            titleText.rectTransform.anchoredPosition = new Vector2(0f, 0f);
+            titleText.rectTransform.sizeDelta = new Vector2(180f, 26f);
+
+            // 圆形炸弹表盘容器（高危时心跳缩放的目标）
+            GameObject visualObj = new GameObject("饼图视觉根", typeof(RectTransform));
+            visualObj.transform.SetParent(pieRootObj.transform, false);
+            RectTransform visualRt = visualObj.GetComponent<RectTransform>();
+            visualRt.anchorMin = new Vector2(0.5f, 1f);
+            visualRt.anchorMax = new Vector2(0.5f, 1f);
+            visualRt.pivot = new Vector2(0.5f, 1f);
+            visualRt.anchoredPosition = new Vector2(0f, -24f);
+            visualRt.sizeDelta = new Vector2(166f, 166f);
+
+            // 1. 安全区底盘
+            Image baseImg = CreatePieLayerImage(visualObj.transform, "安全区底盘", baseSprite, Color.white);
+
+            // 2. 危险炸弹概率扇区（Radial360 顺时针填充）
+            Image sliceImg = CreatePieLayerImage(visualObj.transform, "炸弹危险扇区", sliceSprite, new Color(0.95f, 0.24f, 0.20f, 1f));
+            sliceImg.type = Image.Type.Filled;
+            sliceImg.fillMethod = Image.FillMethod.Radial360;
+            sliceImg.fillOrigin = (int)Image.Origin360.Top;
+            sliceImg.fillClockwise = true;
+            sliceImg.fillAmount = 0.08f;
+
+            // 3. 卡通粗黑边外环 + 中心托圆
+            Image ringImg = CreatePieLayerImage(visualObj.transform, "卡通黑边外框", ringSprite, Color.white);
+
+            // 4. 中心百分比数字（对齐像素炸弹圆心：整体向下微偏 10px）
+            Text pctText = CreateStyledText(visualObj.transform, "炸弹百分比文本", "8%", chineseFont, 30, CreamColor, TextAnchor.MiddleCenter);
+            pctText.rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+            pctText.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            pctText.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            pctText.rectTransform.anchoredPosition = new Vector2(0f, -10f);
+            pctText.rectTransform.sizeDelta = new Vector2(110f, 38f);
+
+            // 5. 饼图底部剩余炸弹/总牌数角标
+            Text badgeText = CreateStyledText(pieRootObj.transform, "剩余炸弹角标", "4/51", chineseFont, 18, new Color(1f, 0.90f, 0.62f, 1f), TextAnchor.MiddleCenter);
+            badgeText.rectTransform.anchorMin = new Vector2(0.5f, 0f);
+            badgeText.rectTransform.anchorMax = new Vector2(0.5f, 0f);
+            badgeText.rectTransform.pivot = new Vector2(0.5f, 0f);
+            badgeText.rectTransform.anchoredPosition = new Vector2(0f, 2f);
+            badgeText.rectTransform.sizeDelta = new Vector2(160f, 24f);
+
+            BombProbabilityPieController pieCtrl = pieRootObj.GetComponent<BombProbabilityPieController>();
+            pieCtrl.EditorBindReferences(
+                networkClient,
+                cardDealFlow,
+                visualRt,
+                baseImg,
+                sliceImg,
+                ringImg,
+                pctText,
+                badgeText,
+                titleText);
+        }
+
+        private static Image CreatePieLayerImage(Transform parent, string name, Sprite sprite, Color tint)
+        {
+            GameObject obj = new GameObject(name, typeof(RectTransform), typeof(Image));
+            obj.transform.SetParent(parent, false);
+            RectTransform rt = obj.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+
+            Image img = obj.GetComponent<Image>();
+            img.sprite = sprite;
+            img.type = Image.Type.Simple;
+            img.color = tint;
+            img.preserveAspect = true;
+            img.raycastTarget = false;
+            return img;
+        }
+
+        private static void ApplyNonOverlappingTableLayout()
+        {
+            // 上移中央牌堆与左侧出牌区并微调缩放，确保手牌拿起时顶端严格位于牌堆下方互不遮挡
+            GameObject drawPileObj = GameObject.Find("DrawPile");
+            if (drawPileObj != null)
+            {
+                drawPileObj.transform.localPosition = new Vector3(0f, 0.02f, 2.55f);
+                drawPileObj.transform.localScale = new Vector3(1.22f, 1.22f, 1.22f);
+                EditorUtility.SetDirty(drawPileObj.transform);
+            }
+
+            GameObject playPileObj = GameObject.Find("PlayPile");
+            if (playPileObj != null)
+            {
+                playPileObj.transform.localPosition = new Vector3(-2.75f, 0.02f, 2.55f);
+                playPileObj.transform.localScale = new Vector3(1.18f, 1.18f, 1.18f);
+                EditorUtility.SetDirty(playPileObj.transform);
+            }
+
+            HandLayoutController handLayout = Object.FindAnyObjectByType<HandLayoutController>();
+            if (handLayout != null)
+            {
+                var so = new SerializedObject(handLayout);
+                SerializedProperty spacingProp = so.FindProperty("cardSpacing");
+                SerializedProperty maxWidthProp = so.FindProperty("maxHandWidth");
+                SerializedProperty liftHeightProp = so.FindProperty("liftHeightOffset");
+                SerializedProperty liftForwardProp = so.FindProperty("liftForwardOffset");
+                SerializedProperty liftedPitchProp = so.FindProperty("liftedPitchX");
+                if (spacingProp != null) spacingProp.floatValue = 0.98f;
+                if (maxWidthProp != null) maxWidthProp.floatValue = 7.1f;
+                if (liftHeightProp != null) liftHeightProp.floatValue = 0.42f;
+                if (liftForwardProp != null) liftForwardProp.floatValue = -0.32f;
+                if (liftedPitchProp != null) liftedPitchProp.floatValue = 26f;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                EditorUtility.SetDirty(handLayout);
+            }
         }
 
         private static ParticleSystem CreatePixelFireParticles(Transform parent, Material fireMat, FuseVfxConfigSO config)

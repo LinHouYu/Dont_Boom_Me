@@ -1,13 +1,14 @@
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using DontBoomMe.Card.Layout;
 using DontBoomMe.UI;
 
 namespace DontBoomMe.EditorTools
 {
     /// <summary>
-    /// 引线与红蓝像素火焰一键自检截图工具：
-    /// 自动分别模拟进度 0.65（常规红火态）与 0.15（危急蓝火态），等待粒子预热稳定后，
+    /// 布局与红蓝像素火焰一键自检截图工具：
+    /// 自动模拟 5 张手牌 + 拿起正中卡牌 + 左下角炸弹概率饼状图 + 常规红火(0.65)/危急蓝火(0.15)，
     /// 直接通过主相机 + URP HDR Bloom 渲染并导出高清截图至 Docs/fuse_check_red.png 与 Docs/fuse_check_blue.png。
     /// </summary>
     public static class FuseVfxSelfCheck
@@ -19,6 +20,8 @@ namespace DontBoomMe.EditorTools
         public static void RunSelfCheckCapture()
         {
             FuseTimerController fuse = Object.FindAnyObjectByType<FuseTimerController>(FindObjectsInactive.Include);
+            BombProbabilityPieController pie = Object.FindAnyObjectByType<BombProbabilityPieController>(FindObjectsInactive.Include);
+            HandLayoutController hand = Object.FindAnyObjectByType<HandLayoutController>(FindObjectsInactive.Include);
             Camera mainCam = Camera.main ?? Object.FindAnyObjectByType<Camera>();
             if (fuse == null || mainCam == null)
             {
@@ -33,11 +36,44 @@ namespace DontBoomMe.EditorTools
             string redPath = Path.Combine(docsDir, "fuse_check_red.png");
             string bluePath = Path.Combine(docsDir, "fuse_check_blue.png");
 
-            CaptureFuseState(mainCam, fuse, 0.65f, "你的回合（自检：常规红火 0.65）", 1.6f, redPath);
-            CaptureFuseState(mainCam, fuse, 0.15f, "你的回合（自检：危急蓝火 0.15）", 1.4f, bluePath);
+            bool spawnedTempHand = false;
+            try
+            {
+                // 在 Edit Mode 临时生成起手牌并拿起中间卡牌，验证手牌/拿起牌/牌堆/左下角 UI 零遮挡
+                if (hand != null && hand.HandCount == 0)
+                {
+                    hand.SpawnStartingHand();
+                    spawnedTempHand = true;
+                    if (hand.HandCount > 0)
+                    {
+                        int midIdx = hand.HandCount / 2;
+                        hand.SelectCard(hand.ActiveCards[midIdx]);
+                        hand.RefreshLayout(instant: true);
+                    }
+                }
 
-            // 恢复隐藏/正常驱动状态，避免污染场景默认运行态
-            fuse.ClearInspectionState();
+                if (pie != null) pie.SetInspectionState(4, 31, false);
+                CaptureFuseState(mainCam, fuse, 0.65f, "你的回合", 1.6f, redPath);
+
+                if (pie != null) pie.SetInspectionState(3, 8, false);
+                CaptureFuseState(mainCam, fuse, 0.15f, "你的回合", 1.4f, bluePath);
+            }
+            finally
+            {
+                if (spawnedTempHand && hand != null)
+                {
+                    hand.ClearHand();
+                }
+
+                if (pie != null)
+                {
+                    pie.ClearInspectionState();
+                }
+
+                // 恢复隐藏/正常驱动状态，避免污染场景默认运行态
+                fuse.ClearInspectionState();
+            }
+
             Debug.Log($"[FuseVfxSelfCheck] 自检对比图已生成:\n  红火: {redPath}\n  蓝火: {bluePath}");
         }
 

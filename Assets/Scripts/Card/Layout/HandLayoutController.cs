@@ -19,9 +19,9 @@ namespace DontBoomMe.Card.Layout
 
         [Header("弧形手牌排版（移动端友好）")]
         [Tooltip("相邻两张卡牌的理想间距")]
-        [SerializeField, Min(0.1f)] private float cardSpacing = 1.05f;
+        [SerializeField, Min(0.1f)] private float cardSpacing = 0.98f;
         [Tooltip("整副手牌的最大水平宽度，超出时自动按比例压缩间距")]
-        [SerializeField, Min(1f)] private float maxHandWidth = 8.4f;
+        [SerializeField, Min(1f)] private float maxHandWidth = 7.1f;
         [Tooltip("手牌弧形拱起高度")]
         [SerializeField, Range(0f, 2f)] private float arcHeight = 0.26f;
         [Tooltip("每张卡牌贡献的扇形展开角度")]
@@ -35,11 +35,11 @@ namespace DontBoomMe.Card.Layout
 
         [Header("拿起展示效果")]
         [Tooltip("拿起时的上浮高度")]
-        [SerializeField] private float liftHeightOffset = 0.8f;
+        [SerializeField] private float liftHeightOffset = 0.42f;
         [Tooltip("拿起时靠近相机的前移偏移")]
-        [SerializeField] private float liftForwardOffset = -0.85f;
+        [SerializeField] private float liftForwardOffset = -0.32f;
         [Tooltip("拿起时的俯仰角（X 轴）")]
-        [SerializeField, Range(-45f, 45f)] private float liftedPitchX = 29f;
+        [SerializeField, Range(-45f, 45f)] private float liftedPitchX = 26f;
         [Tooltip("拿起某张牌时，左右相邻卡牌让开的推开距离")]
         [SerializeField, Min(0f)] private float neighborPushOffset = 0.26f;
 
@@ -196,7 +196,14 @@ namespace DontBoomMe.Card.Layout
             {
                 if (activeCards[i] != null)
                 {
-                    Destroy(activeCards[i].gameObject);
+                    if (Application.isPlaying)
+                    {
+                        Destroy(activeCards[i].gameObject);
+                    }
+                    else
+                    {
+                        DestroyImmediate(activeCards[i].gameObject);
+                    }
                 }
             }
 
