@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace DontBoomMe.Settings
 {
@@ -21,9 +23,15 @@ namespace DontBoomMe.Settings
         [SerializeField] private CameraModeSettings defaultFirstPerson = new CameraModeSettings(42f, 5.15f, 29f);
         [Tooltip("HUD 默认显示设置")]
         [SerializeField] private HudDisplaySettings defaultHud = new HudDisplaySettings();
+        [Tooltip("画面默认设置（渲染比例 1.0、60 FPS、默认开启垂直同步）")]
+        [SerializeField] private GraphicsSettingsData defaultGraphics = new GraphicsSettingsData();
 
         private GameSettingsData savedSettings;
         private GameSettingsData draftSettings;
+#if UNITY_EDITOR
+        private UniversalRenderPipelineAsset editorCachedUrpAsset;
+        private float editorOriginalRenderScale = 1.0f;
+#endif
 
         public GameSettingsData SavedSettings => savedSettings;
         public GameSettingsData DraftSettings => draftSettings;
@@ -42,18 +50,51 @@ namespace DontBoomMe.Settings
                 perspectiveController = FindAnyObjectByType<CameraPerspectiveController>();
             }
 
+#if UNITY_EDITOR
+            editorCachedUrpAsset = GetActiveUrpAsset();
+            if (editorCachedUrpAsset != null)
+            {
+                editorOriginalRenderScale = editorCachedUrpAsset.renderScale;
+            }
+#endif
+
             LoadFromDisk();
         }
+
+#if UNITY_EDITOR
+        private void OnDestroy()
+        {
+            RestoreEditorRenderScale();
+        }
+
+        private void OnApplicationQuit()
+        {
+            RestoreEditorRenderScale();
+        }
+
+        private void RestoreEditorRenderScale()
+        {
+            if (editorCachedUrpAsset != null)
+            {
+                editorCachedUrpAsset.renderScale = editorOriginalRenderScale;
+                editorCachedUrpAsset = null;
+            }
+        }
+#endif
 
         /// <summary>
         /// 生成一套带有当前 Inspector 默认值的干净配置。
         /// </summary>
         public GameSettingsData CreateDefaultSettings()
         {
+            GraphicsSettingsData graphics = defaultGraphics != null ? defaultGraphics.Clone() : GraphicsSettingsData.CreateDefault();
+            graphics.Sanitize();
+
             return new GameSettingsData
             {
                 firstPerson = defaultFirstPerson != null ? defaultFirstPerson.Clone() : new CameraModeSettings(42f, 5.15f, 29f),
-                hud = defaultHud != null ? defaultHud.Clone() : HudDisplaySettings.CreateDefault()
+                hud = defaultHud != null ? defaultHud.Clone() : HudDisplaySettings.CreateDefault(),
+                graphics = graphics
             };
         }
 
@@ -90,6 +131,8 @@ namespace DontBoomMe.Settings
             {
                 loaded.firstPerson ??= defaultFirstPerson != null ? defaultFirstPerson.Clone() : new CameraModeSettings(42f, 5.15f, 29f);
                 loaded.hud ??= defaultHud != null ? defaultHud.Clone() : HudDisplaySettings.CreateDefault();
+                loaded.graphics ??= defaultGraphics != null ? defaultGraphics.Clone() : GraphicsSettingsData.CreateDefault();
+                loaded.graphics.Sanitize();
             }
 
             savedSettings = loaded.Clone();
@@ -173,7 +216,36 @@ namespace DontBoomMe.Settings
                 perspectiveController.ApplySettings(data, instant);
             }
 
+            ApplyGraphicsSettings(data.graphics);
+
             OnSettingsApplied?.Invoke(data);
+        }
+
+        private static void ApplyGraphicsSettings(GraphicsSettingsData graphics)
+        {
+            if (graphics == null)
+            {
+                return;
+            }
+
+            graphics.Sanitize();
+
+            UniversalRenderPipelineAsset urpAsset = GetActiveUrpAsset();
+            if (urpAsset != null)
+            {
+                urpAsset.renderScale = graphics.renderScale;
+            }
+
+            QualitySettings.vSyncCount = graphics.vSyncEnabled ? 1 : 0;
+            Application.targetFrameRate = graphics.ResolveTargetFrameRate();
+        }
+
+        private static UniversalRenderPipelineAsset GetActiveUrpAsset()
+        {
+            RenderPipelineAsset pipeline = QualitySettings.renderPipeline != null
+                ? QualitySettings.renderPipeline
+                : GraphicsSettings.defaultRenderPipeline;
+            return pipeline as UniversalRenderPipelineAsset;
         }
 
         private void WriteToDisk(GameSettingsData data)

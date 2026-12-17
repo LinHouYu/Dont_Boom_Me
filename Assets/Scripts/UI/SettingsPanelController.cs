@@ -41,6 +41,7 @@ namespace DontBoomMe.UI
         [Header("分页容器")]
         [SerializeField] private GameObject perspectivePageRoot;
         [SerializeField] private GameObject uiSettingsPageRoot;
+        [SerializeField] private GameObject graphicsSettingsPageRoot;
 
         [Header("视角设置：摄像机参数滑条与数值显示")]
         [SerializeField] private Slider fovSlider;
@@ -76,9 +77,27 @@ namespace DontBoomMe.UI
         [SerializeField] private Slider hudOpacitySlider;
         [SerializeField] private Text hudOpacityValueText;
 
-        [Header("开关状态按钮配色")]
+        [Header("画面设置：渲染比例、帧率与垂直同步")]
+        [SerializeField] private Slider renderScaleSlider;
+        [SerializeField] private Text renderScaleValueText;
+        [SerializeField] private Vector2 renderScaleRange = new Vector2(0.5f, 2.0f);
+        [SerializeField] private Button fps30Button;
+        [SerializeField] private Button fps60Button;
+        [SerializeField] private Button fps120Button;
+        [SerializeField] private Button fpsUnlimitedButton;
+        [SerializeField] private Button fpsCustomButton;
+        [SerializeField] private GameObject customFpsRow;
+        [SerializeField] private InputField customFpsInputField;
+        [SerializeField] private Button toggleVSyncButton;
+        [SerializeField] private Text toggleVSyncStateText;
+        [SerializeField] private Text vSyncHintText;
+
+        [Header("开关与选项按钮配色")]
         [SerializeField] private Color toggleOnColor = new Color(0.24f, 0.78f, 0.36f, 1f);
         [SerializeField] private Color toggleOffColor = new Color(0.68f, 0.64f, 0.56f, 1f);
+        [SerializeField] private Color fpsSelectedColor = new Color(0.18f, 0.62f, 0.95f, 1f);
+        [SerializeField] private Color fpsNormalColor = new Color(0.86f, 0.82f, 0.75f, 1f);
+        [SerializeField] private Color darkLabelTextColor = new Color(0.29f, 0.21f, 0.14f, 1f);
 
         [Header("预览模式悬浮条（支持直接切换 HUD 角落位置）")]
         [SerializeField] private GameObject previewOverlayRoot;
@@ -185,8 +204,8 @@ namespace DontBoomMe.UI
             if (previewButton != null) previewButton.onClick.AddListener(OnPreviewClicked);
             if (saveAndApplyButton != null) saveAndApplyButton.onClick.AddListener(OnSaveAndApplyClicked);
 
-            if (prevPageButton != null) prevPageButton.onClick.AddListener(OnSwitchPageClicked);
-            if (nextPageButton != null) nextPageButton.onClick.AddListener(OnSwitchPageClicked);
+            if (prevPageButton != null) prevPageButton.onClick.AddListener(() => StepPage(-1));
+            if (nextPageButton != null) nextPageButton.onClick.AddListener(() => StepPage(1));
 
             if (fovSlider != null) fovSlider.onValueChanged.AddListener(OnFovSliderChanged);
             if (heightSlider != null) heightSlider.onValueChanged.AddListener(OnHeightSliderChanged);
@@ -202,6 +221,19 @@ namespace DontBoomMe.UI
             if (nextHudCornerButton != null) nextHudCornerButton.onClick.AddListener(() => StepHudCorner(1));
             if (hudScaleSlider != null) hudScaleSlider.onValueChanged.AddListener(OnHudScaleChanged);
             if (hudOpacitySlider != null) hudOpacitySlider.onValueChanged.AddListener(OnHudOpacityChanged);
+
+            if (renderScaleSlider != null) renderScaleSlider.onValueChanged.AddListener(OnRenderScaleChanged);
+            if (fps30Button != null) fps30Button.onClick.AddListener(() => SelectFrameRatePreset(FrameRatePreset.Fps30));
+            if (fps60Button != null) fps60Button.onClick.AddListener(() => SelectFrameRatePreset(FrameRatePreset.Fps60));
+            if (fps120Button != null) fps120Button.onClick.AddListener(() => SelectFrameRatePreset(FrameRatePreset.Fps120));
+            if (fpsUnlimitedButton != null) fpsUnlimitedButton.onClick.AddListener(() => SelectFrameRatePreset(FrameRatePreset.Unlimited));
+            if (fpsCustomButton != null) fpsCustomButton.onClick.AddListener(() => SelectFrameRatePreset(FrameRatePreset.Custom));
+            if (customFpsInputField != null)
+            {
+                customFpsInputField.onValueChanged.AddListener(OnCustomFpsValueChanged);
+                customFpsInputField.onEndEdit.AddListener(OnCustomFpsEndEdit);
+            }
+            if (toggleVSyncButton != null) toggleVSyncButton.onClick.AddListener(OnToggleVSyncClicked);
 
             if (exitPreviewButton != null) exitPreviewButton.onClick.AddListener(OnExitPreviewClicked);
             if (previewCycleHudCornerButton != null) previewCycleHudCornerButton.onClick.AddListener(OnPreviewCycleHudCornerClicked);
@@ -234,6 +266,18 @@ namespace DontBoomMe.UI
             if (nextHudCornerButton != null) nextHudCornerButton.onClick.RemoveAllListeners();
             if (hudScaleSlider != null) hudScaleSlider.onValueChanged.RemoveAllListeners();
             if (hudOpacitySlider != null) hudOpacitySlider.onValueChanged.RemoveAllListeners();
+            if (renderScaleSlider != null) renderScaleSlider.onValueChanged.RemoveAllListeners();
+            if (fps30Button != null) fps30Button.onClick.RemoveAllListeners();
+            if (fps60Button != null) fps60Button.onClick.RemoveAllListeners();
+            if (fps120Button != null) fps120Button.onClick.RemoveAllListeners();
+            if (fpsUnlimitedButton != null) fpsUnlimitedButton.onClick.RemoveAllListeners();
+            if (fpsCustomButton != null) fpsCustomButton.onClick.RemoveAllListeners();
+            if (customFpsInputField != null)
+            {
+                customFpsInputField.onValueChanged.RemoveAllListeners();
+                customFpsInputField.onEndEdit.RemoveAllListeners();
+            }
+            if (toggleVSyncButton != null) toggleVSyncButton.onClick.RemoveAllListeners();
             if (exitPreviewButton != null) exitPreviewButton.onClick.RemoveAllListeners();
             if (previewCycleHudCornerButton != null) previewCycleHudCornerButton.onClick.RemoveAllListeners();
             if (unsavedSaveAndReturnButton != null) unsavedSaveAndReturnButton.onClick.RemoveAllListeners();
@@ -243,11 +287,11 @@ namespace DontBoomMe.UI
             if (resetCancelButton != null) resetCancelButton.onClick.RemoveAllListeners();
         }
 
-        private void OnSwitchPageClicked()
+        private void StepPage(int delta)
         {
-            currentPage = currentPage == SettingsPageType.Perspective
-                ? SettingsPageType.UiDisplay
-                : SettingsPageType.Perspective;
+            const int pageCount = 3;
+            int next = ((int)currentPage + delta + pageCount) % pageCount;
+            currentPage = (SettingsPageType)next;
 
             RefreshUIFromDraft();
         }
@@ -327,6 +371,73 @@ namespace DontBoomMe.UI
             UpdateDirtyHint();
         }
 
+        private void OnRenderScaleChanged(float value)
+        {
+            if (suppressSliderEvents || settingsManager?.DraftSettings?.graphics == null) return;
+            float snapped = Mathf.Round(value * 20f) / 20f;
+            settingsManager.DraftSettings.graphics.renderScale = Mathf.Clamp(snapped, renderScaleRange.x, renderScaleRange.y);
+            UpdateGraphicsValueLabels();
+            UpdateDirtyHint();
+        }
+
+        private void SelectFrameRatePreset(FrameRatePreset preset)
+        {
+            GraphicsSettingsData graphics = settingsManager?.DraftSettings?.graphics;
+            if (graphics == null) return;
+
+            graphics.frameRatePreset = preset;
+            RefreshGraphicsControls();
+            UpdateDirtyHint();
+        }
+
+        private void OnCustomFpsValueChanged(string rawText)
+        {
+            if (suppressSliderEvents || settingsManager?.DraftSettings?.graphics == null) return;
+            if (int.TryParse(rawText, out int parsed))
+            {
+                settingsManager.DraftSettings.graphics.customFrameRate = Mathf.Clamp(
+                    parsed,
+                    GraphicsSettingsData.MinCustomFrameRate,
+                    GraphicsSettingsData.MaxCustomFrameRate);
+                UpdateDirtyHint();
+            }
+        }
+
+        private void OnCustomFpsEndEdit(string rawText)
+        {
+            GraphicsSettingsData graphics = settingsManager?.DraftSettings?.graphics;
+            if (graphics == null) return;
+
+            if (!int.TryParse(rawText, out int parsed))
+            {
+                parsed = graphics.customFrameRate;
+            }
+
+            graphics.customFrameRate = Mathf.Clamp(
+                parsed,
+                GraphicsSettingsData.MinCustomFrameRate,
+                GraphicsSettingsData.MaxCustomFrameRate);
+
+            if (customFpsInputField != null)
+            {
+                suppressSliderEvents = true;
+                customFpsInputField.text = graphics.customFrameRate.ToString();
+                suppressSliderEvents = false;
+            }
+
+            UpdateDirtyHint();
+        }
+
+        private void OnToggleVSyncClicked()
+        {
+            GraphicsSettingsData graphics = settingsManager?.DraftSettings?.graphics;
+            if (graphics == null) return;
+
+            graphics.vSyncEnabled = !graphics.vSyncEnabled;
+            RefreshGraphicsControls();
+            UpdateDirtyHint();
+        }
+
         private void OnPreviewClicked()
         {
             if (!isOpen || isPreviewing) return;
@@ -345,9 +456,12 @@ namespace DontBoomMe.UI
 
             if (previewHintText != null)
             {
-                previewHintText.text = isUiPage
-                    ? "UI 预览模式（可点右侧按钮切换 HUD 角落）"
-                    : "视角预览模式（点击返回继续微调）";
+                previewHintText.text = currentPage switch
+                {
+                    SettingsPageType.UiDisplay => "UI 预览模式（可点右侧按钮切换 HUD 角落）",
+                    SettingsPageType.Graphics => "画面预览模式（点击返回继续微调）",
+                    _ => "视角预览模式（点击返回继续微调）"
+                };
             }
         }
 
@@ -445,14 +559,19 @@ namespace DontBoomMe.UI
             GameSettingsData draft = settingsManager?.DraftSettings;
             if (draft == null) return;
 
-            bool isPerspective = currentPage == SettingsPageType.Perspective;
             if (pageLabelText != null)
             {
-                pageLabelText.text = isPerspective ? "视角设置" : "UI设置";
+                pageLabelText.text = currentPage switch
+                {
+                    SettingsPageType.UiDisplay => "UI设置",
+                    SettingsPageType.Graphics => "画面设置",
+                    _ => "视角设置"
+                };
             }
 
-            if (perspectivePageRoot != null) perspectivePageRoot.SetActive(isPerspective);
-            if (uiSettingsPageRoot != null) uiSettingsPageRoot.SetActive(!isPerspective);
+            if (perspectivePageRoot != null) perspectivePageRoot.SetActive(currentPage == SettingsPageType.Perspective);
+            if (uiSettingsPageRoot != null) uiSettingsPageRoot.SetActive(currentPage == SettingsPageType.UiDisplay);
+            if (graphicsSettingsPageRoot != null) graphicsSettingsPageRoot.SetActive(currentPage == SettingsPageType.Graphics);
 
             suppressSliderEvents = true;
 
@@ -493,10 +612,27 @@ namespace DontBoomMe.UI
                 hudOpacitySlider.value = Mathf.Clamp(hud.hudOpacity, 0.35f, 1.0f);
             }
 
+            GraphicsSettingsData graphics = draft.graphics ?? GraphicsSettingsData.CreateDefault();
+            if (renderScaleSlider != null)
+            {
+                renderScaleSlider.minValue = renderScaleRange.x;
+                renderScaleSlider.maxValue = renderScaleRange.y;
+                renderScaleSlider.value = Mathf.Clamp(graphics.renderScale, renderScaleRange.x, renderScaleRange.y);
+            }
+
+            if (customFpsInputField != null)
+            {
+                customFpsInputField.text = Mathf.Clamp(
+                    graphics.customFrameRate,
+                    GraphicsSettingsData.MinCustomFrameRate,
+                    GraphicsSettingsData.MaxCustomFrameRate).ToString();
+            }
+
             suppressSliderEvents = false;
 
             UpdatePerspectiveValueLabels();
             RefreshHudControls();
+            RefreshGraphicsControls();
             UpdateDirtyHint();
         }
 
@@ -536,6 +672,65 @@ namespace DontBoomMe.UI
 
             if (hudScaleValueText != null) hudScaleValueText.text = $"{Mathf.RoundToInt(hud.hudScale * 100f)}%";
             if (hudOpacityValueText != null) hudOpacityValueText.text = $"{Mathf.RoundToInt(hud.hudOpacity * 100f)}%";
+        }
+
+        private void RefreshGraphicsControls()
+        {
+            GraphicsSettingsData graphics = settingsManager?.DraftSettings?.graphics;
+            if (graphics == null) return;
+
+            UpdateGraphicsValueLabels();
+            ApplyPresetButtonVisual(fps30Button, graphics.frameRatePreset == FrameRatePreset.Fps30);
+            ApplyPresetButtonVisual(fps60Button, graphics.frameRatePreset == FrameRatePreset.Fps60);
+            ApplyPresetButtonVisual(fps120Button, graphics.frameRatePreset == FrameRatePreset.Fps120);
+            ApplyPresetButtonVisual(fpsUnlimitedButton, graphics.frameRatePreset == FrameRatePreset.Unlimited);
+            ApplyPresetButtonVisual(fpsCustomButton, graphics.frameRatePreset == FrameRatePreset.Custom);
+
+            if (customFpsRow != null)
+            {
+                customFpsRow.SetActive(graphics.frameRatePreset == FrameRatePreset.Custom);
+            }
+
+            ApplyToggleVisual(toggleVSyncButton, toggleVSyncStateText, graphics.vSyncEnabled);
+            if (vSyncHintText != null)
+            {
+                vSyncHintText.text = graphics.vSyncEnabled
+                    ? "已开启：PC 端优先跟随屏幕刷新率"
+                    : "已关闭：按上方帧率上限运行";
+            }
+        }
+
+        private void UpdateGraphicsValueLabels()
+        {
+            GraphicsSettingsData graphics = settingsManager?.DraftSettings?.graphics;
+            if (graphics == null) return;
+
+            if (renderScaleValueText != null)
+            {
+                renderScaleValueText.text = $"{graphics.renderScale:F2}x";
+            }
+        }
+
+        private void ApplyPresetButtonVisual(Button btn, bool selected)
+        {
+            if (btn == null) return;
+
+            Image img = btn.GetComponent<Image>();
+            if (img != null)
+            {
+                img.color = selected ? fpsSelectedColor : fpsNormalColor;
+            }
+
+            Text txt = btn.GetComponentInChildren<Text>();
+            if (txt != null)
+            {
+                txt.color = selected ? Color.white : darkLabelTextColor;
+                Outline outline = txt.GetComponent<Outline>();
+                if (outline != null)
+                {
+                    outline.enabled = selected;
+                }
+            }
         }
 
         private void ApplyToggleVisual(Button btn, Text label, bool isOn)
@@ -700,6 +895,7 @@ namespace DontBoomMe.UI
             Text pageLabel,
             GameObject perspectiveRoot,
             GameObject uiRoot,
+            GameObject graphicsRoot,
             Slider fov,
             Text fovVal,
             Slider height,
@@ -723,6 +919,18 @@ namespace DontBoomMe.UI
             Text scaleVal,
             Slider opacitySlider,
             Text opacityVal,
+            Slider scaleRenderSlider,
+            Text scaleRenderVal,
+            Button fps30Btn,
+            Button fps60Btn,
+            Button fps120Btn,
+            Button fpsUnlimitedBtn,
+            Button fpsCustomBtn,
+            GameObject customFpsRowObj,
+            InputField customFpsInput,
+            Button vSyncBtn,
+            Text vSyncStateText,
+            Text vSyncHint,
             GameObject previewRoot,
             Button exitPreviewBtn,
             Button previewCycleCornerBtn,
@@ -748,6 +956,7 @@ namespace DontBoomMe.UI
             pageLabelText = pageLabel;
             perspectivePageRoot = perspectiveRoot;
             uiSettingsPageRoot = uiRoot;
+            graphicsSettingsPageRoot = graphicsRoot;
             fovSlider = fov;
             fovValueText = fovVal;
             heightSlider = height;
@@ -771,6 +980,18 @@ namespace DontBoomMe.UI
             hudScaleValueText = scaleVal;
             hudOpacitySlider = opacitySlider;
             hudOpacityValueText = opacityVal;
+            renderScaleSlider = scaleRenderSlider;
+            renderScaleValueText = scaleRenderVal;
+            fps30Button = fps30Btn;
+            fps60Button = fps60Btn;
+            fps120Button = fps120Btn;
+            fpsUnlimitedButton = fpsUnlimitedBtn;
+            fpsCustomButton = fpsCustomBtn;
+            customFpsRow = customFpsRowObj;
+            customFpsInputField = customFpsInput;
+            toggleVSyncButton = vSyncBtn;
+            toggleVSyncStateText = vSyncStateText;
+            vSyncHintText = vSyncHint;
             previewOverlayRoot = previewRoot;
             exitPreviewButton = exitPreviewBtn;
             previewCycleHudCornerButton = previewCycleCornerBtn;

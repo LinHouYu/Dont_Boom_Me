@@ -473,6 +473,90 @@ namespace DontBoomMe.EditorTools
 
             uiPageRoot.SetActive(false);
 
+            // 分页 3：画面设置（画面渲染比例 0.5~2.0 + 帧率预设/自定义 + 垂直同步）
+            GameObject graphicsPageRoot = new GameObject("GraphicsSettingsPage", typeof(RectTransform));
+            graphicsPageRoot.transform.SetParent(bodyCard.transform, false);
+            graphicsPageRoot.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 430f);
+            VerticalLayoutGroup gLayout = graphicsPageRoot.AddComponent<VerticalLayoutGroup>();
+            gLayout.spacing = 20f;
+            gLayout.padding = new RectOffset(0, 0, 12, 8);
+            gLayout.childAlignment = TextAnchor.UpperCenter;
+            gLayout.childControlWidth = true;
+            gLayout.childControlHeight = false;
+            gLayout.childForceExpandWidth = true;
+            gLayout.childForceExpandHeight = false;
+
+            CreateSliderRow(graphicsPageRoot.transform, "RenderScaleRow", "画面渲染比例", chineseFont, roundedRect, circleHandle, GrassGreenColor, out Slider renderScaleSlider, out Text renderScaleValueText);
+
+            // 帧率选择行（30 / 60 / 120 / 无限制 / 自定义）
+            GameObject fpsRow = new GameObject("FrameRateRow", typeof(RectTransform));
+            fpsRow.transform.SetParent(graphicsPageRoot.transform, false);
+            fpsRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 82f);
+            HorizontalLayoutGroup fpsH = fpsRow.AddComponent<HorizontalLayoutGroup>();
+            fpsH.spacing = 18f;
+            fpsH.childAlignment = TextAnchor.MiddleLeft;
+            fpsH.childControlWidth = false;
+            fpsH.childControlHeight = false;
+
+            Text fpsCaption = CreateText(fpsRow.transform, "Caption", "帧率设置", chineseFont, 32, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
+            fpsCaption.GetComponent<RectTransform>().sizeDelta = new Vector2(260f, 72f);
+
+            Button fps30Btn = CreateCartoonButton(fpsRow.transform, "Fps30Button", "30", chineseFont, 28, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 68f);
+            fps30Btn.GetComponent<RectTransform>().sizeDelta = new Vector2(150f, 68f);
+            Button fps60Btn = CreateCartoonButton(fpsRow.transform, "Fps60Button", "60", chineseFont, 28, cartoonFrame, BrightBlueColor, Color.white, 68f);
+            fps60Btn.GetComponent<RectTransform>().sizeDelta = new Vector2(150f, 68f);
+            Button fps120Btn = CreateCartoonButton(fpsRow.transform, "Fps120Button", "120", chineseFont, 28, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 68f);
+            fps120Btn.GetComponent<RectTransform>().sizeDelta = new Vector2(150f, 68f);
+            Button fpsUnlimitedBtn = CreateCartoonButton(fpsRow.transform, "FpsUnlimitedButton", "无限制", chineseFont, 28, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 68f);
+            fpsUnlimitedBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(180f, 68f);
+            Button fpsCustomBtn = CreateCartoonButton(fpsRow.transform, "FpsCustomButton", "自定义", chineseFont, 28, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 68f);
+            fpsCustomBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(180f, 68f);
+
+            // 自定义帧率输入行（选中「自定义」时展开）
+            GameObject customFpsRow = new GameObject("CustomFrameRateRow", typeof(RectTransform));
+            customFpsRow.transform.SetParent(graphicsPageRoot.transform, false);
+            customFpsRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 74f);
+            HorizontalLayoutGroup customH = customFpsRow.AddComponent<HorizontalLayoutGroup>();
+            customH.spacing = 20f;
+            customH.childAlignment = TextAnchor.MiddleLeft;
+            customH.childControlWidth = false;
+            customH.childControlHeight = false;
+
+            Text customCaption = CreateText(customFpsRow.transform, "Caption", "自定义帧率", chineseFont, 30, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
+            customCaption.GetComponent<RectTransform>().sizeDelta = new Vector2(260f, 68f);
+
+            InputField customFpsInput = CreateCartoonInputField(customFpsRow.transform, "CustomFpsInput", "输入 15~240", chineseFont, roundedRect, 66f);
+            customFpsInput.GetComponent<RectTransform>().sizeDelta = new Vector2(280f, 66f);
+            customFpsInput.contentType = InputField.ContentType.IntegerNumber;
+            customFpsInput.characterLimit = 3;
+            customFpsInput.text = "60";
+
+            Text customRangeHint = CreateText(customFpsRow.transform, "RangeHint", "FPS（有效范围 15 ~ 240）", chineseFont, 26, FontStyle.Normal, MutedBrownTextColor, TextAnchor.MiddleLeft);
+            customRangeHint.GetComponent<RectTransform>().sizeDelta = new Vector2(460f, 66f);
+            customFpsRow.SetActive(false);
+
+            // 垂直同步开关行
+            GameObject vSyncRow = new GameObject("VSyncRow", typeof(RectTransform));
+            vSyncRow.transform.SetParent(graphicsPageRoot.transform, false);
+            vSyncRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 80f);
+            HorizontalLayoutGroup vSyncH = vSyncRow.AddComponent<HorizontalLayoutGroup>();
+            vSyncH.spacing = 24f;
+            vSyncH.childAlignment = TextAnchor.MiddleLeft;
+            vSyncH.childControlWidth = false;
+            vSyncH.childControlHeight = false;
+
+            Text vSyncCaption = CreateText(vSyncRow.transform, "Caption", "垂直同步", chineseFont, 32, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
+            vSyncCaption.GetComponent<RectTransform>().sizeDelta = new Vector2(260f, 72f);
+
+            Button vSyncBtn = CreateCartoonButton(vSyncRow.transform, "ToggleVSyncButton", "开启", chineseFont, 28, cartoonFrame, GrassGreenColor, Color.white, 68f);
+            vSyncBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(180f, 68f);
+            Text vSyncStateText = vSyncBtn.GetComponentInChildren<Text>();
+
+            Text vSyncHintText = CreateText(vSyncRow.transform, "VSyncHintText", "已开启：PC 端优先跟随屏幕刷新率", chineseFont, 26, FontStyle.Normal, MutedBrownTextColor, TextAnchor.MiddleLeft);
+            vSyncHintText.GetComponent<RectTransform>().sizeDelta = new Vector2(680f, 68f);
+
+            graphicsPageRoot.SetActive(false);
+
             // 状态提示行
             Text statusHintText = CreateText(bodyCard.transform, "StatusHintText", "", chineseFont, 26, FontStyle.Bold, TomatoRedColor, TextAnchor.MiddleCenter);
             statusHintText.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 38f);
@@ -575,7 +659,7 @@ namespace DontBoomMe.EditorTools
                 canvasParent,
                 "ResetConfirmDialog",
                 "确认重置设置",
-                "确定要将视角设置与 UI 显示的所有参数重置为默认值吗？",
+                "确定要将视角、UI 与画面设置的所有参数重置为默认值吗？",
                 chineseFont,
                 cartoonFrame,
                 out Transform resetBtnRow);
@@ -600,6 +684,7 @@ namespace DontBoomMe.EditorTools
                 perspectiveLabelText,
                 perspectivePageRoot,
                 uiPageRoot,
+                graphicsPageRoot,
                 fovSlider,
                 fovValueText,
                 heightSlider,
@@ -623,6 +708,18 @@ namespace DontBoomMe.EditorTools
                 hudScaleValueText,
                 hudOpacitySlider,
                 hudOpacityValueText,
+                renderScaleSlider,
+                renderScaleValueText,
+                fps30Btn,
+                fps60Btn,
+                fps120Btn,
+                fpsUnlimitedBtn,
+                fpsCustomBtn,
+                customFpsRow,
+                customFpsInput,
+                vSyncBtn,
+                vSyncStateText,
+                vSyncHintText,
                 previewOverlay,
                 exitPreviewBtn,
                 previewCycleCornerBtn,
