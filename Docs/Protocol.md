@@ -36,10 +36,13 @@
   "onlinePlayers": 3,
   "maxPlayers": 50,
   "activeRooms": 1,
-  "maxRooms": 10
+  "maxRooms": 10,
+  "primaryRoomName": "欢乐局",
+  "primaryRoomPlayers": 2,
+  "primaryRoomMaxPlayers": 5
 }
 ```
-- 客户端收到后可展示在局域网房间/服务器列表中，同时保留手动输入 IP 与端口的连接入口。
+- 客户端收到后可展示在局域网房间/服务器列表中（例如：`房间名 / 当前人数 2/5 / IP`），同时保留角落「手动输入 IP」入口。
 
 ---
 
@@ -104,6 +107,7 @@
 }
 ```
 - `reconnectToken` 为空表示新玩家；非空表示尝试断线重连并恢复原 `playerId` 与所在房间状态。
+- **全服在线重名检测（忽略大小写）**：若 `nickname` 与当前已在线的其他玩家重复（不含携带自身有效 `reconnectToken` 重连的情况），服务端拒绝认证并返回 `s2c_error`：`code = "NICKNAME_TAKEN"`、`message = "名字已被占用，请换一个"`。客户端收到该错误后保留连接与昵称输入界面，提示玩家修改昵称后重试。
 
 #### `s2c_welcome`（服务端 -> 客户端）
 ```json
@@ -142,7 +146,8 @@
 | `c2s_list_rooms` | C->S | `{}` 请求房间列表 |
 | `s2c_room_list` | S->C | `{ "rooms": [ { "roomId", "roomName", "playerCount", "maxPlayers", "state" } ] }` |
 | `c2s_create_room` | C->S | `{ "roomName": "欢乐局" }` |
-| `c2s_join_room` | C->S | `{ "roomId": "R1001" }` |
+| `c2s_join_room` | C->S | `{ "roomId": "R1001" }`（若对局已开始，则自动以观战身份进入） |
+| `c2s_quick_join` | C->S | `{}` 一步直达默认大厅房间：优先加入等待中且未满的房间；若无等待房间且存在进行中房间，则以观战身份加入；若无任何房间则自动创建默认房间 |
 | `c2s_leave_room` | C->S | `{}` 离开当前房间 |
 | `c2s_set_ready` | C->S | `{ "isReady": true }` 准备/取消准备 |
 | `c2s_start_game` | C->S | `{}` 房主发起开局（需人数 `>= 2` 且全员准备） |
@@ -179,6 +184,9 @@
       "previewCards": []
     },
     "winnerPlayerId": "",
+    "totalPlayerCount": 4,
+    "alivePlayerCount": 2,
+    "spectatorCount": 2,
     "players": [
       {
         "playerId": "p_8f3a1c2d",
@@ -186,6 +194,7 @@
         "seatIndex": 0,
         "isReady": true,
         "isAlive": true,
+        "isSpectator": false,
         "isConnected": true,
         "handCount": 5
       }

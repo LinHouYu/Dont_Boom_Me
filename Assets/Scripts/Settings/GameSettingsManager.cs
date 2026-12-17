@@ -6,7 +6,8 @@ namespace DontBoomMe.Settings
 {
     /// <summary>
     /// 游戏设置本地持久化管理器：
-    /// 负责本地 JSON 配置文件的读取与保存、草稿状态管理、未保存改动检测与回滚。
+    /// 负责本地 JSON 配置文件的读取与保存、草稿状态管理、未保存改动检测与回滚，
+    /// 以及视角参数与 HUD 显示设置的实时预览/应用分发。
     /// </summary>
     public sealed class GameSettingsManager : MonoBehaviour
     {
@@ -18,8 +19,8 @@ namespace DontBoomMe.Settings
         [Header("默认参数（可在 Inspector 中微调）")]
         [Tooltip("第一人称默认设置")]
         [SerializeField] private CameraModeSettings defaultFirstPerson = new CameraModeSettings(42f, 5.15f, 29f);
-        [Tooltip("俯视视角默认设置（纯垂直正俯视）")]
-        [SerializeField] private CameraModeSettings defaultTopDown = new CameraModeSettings(46f, 11.2f, 88f);
+        [Tooltip("HUD 默认显示设置")]
+        [SerializeField] private HudDisplaySettings defaultHud = new HudDisplaySettings();
 
         private GameSettingsData savedSettings;
         private GameSettingsData draftSettings;
@@ -29,6 +30,9 @@ namespace DontBoomMe.Settings
         public string ConfigFilePath => Path.Combine(Application.persistentDataPath, configFileName);
         public bool HasUnsavedChanges => draftSettings != null && savedSettings != null && !draftSettings.ApproximatelyEquals(savedSettings);
 
+        /// <summary>
+        /// 每次设置被加载、预览或保存应用时触发（供 HUD 等模块实时响应）。
+        /// </summary>
         public event Action<GameSettingsData> OnSettingsApplied;
 
         private void Awake()
@@ -48,9 +52,8 @@ namespace DontBoomMe.Settings
         {
             return new GameSettingsData
             {
-                perspectiveMode = CameraPerspectiveMode.FirstPerson,
                 firstPerson = defaultFirstPerson != null ? defaultFirstPerson.Clone() : new CameraModeSettings(42f, 5.15f, 29f),
-                topDown = defaultTopDown != null ? defaultTopDown.Clone() : new CameraModeSettings(46f, 11.2f, 88f)
+                hud = defaultHud != null ? defaultHud.Clone() : HudDisplaySettings.CreateDefault()
             };
         }
 
@@ -85,8 +88,8 @@ namespace DontBoomMe.Settings
             }
             else
             {
-                loaded.firstPerson ??= defaultFirstPerson.Clone();
-                loaded.topDown ??= defaultTopDown.Clone();
+                loaded.firstPerson ??= defaultFirstPerson != null ? defaultFirstPerson.Clone() : new CameraModeSettings(42f, 5.15f, 29f);
+                loaded.hud ??= defaultHud != null ? defaultHud.Clone() : HudDisplaySettings.CreateDefault();
             }
 
             savedSettings = loaded.Clone();
@@ -126,6 +129,7 @@ namespace DontBoomMe.Settings
         public void ResetDraftToDefaults()
         {
             draftSettings = CreateDefaultSettings();
+            ApplyToScene(draftSettings, instant: false);
         }
 
         /// <summary>
@@ -141,11 +145,10 @@ namespace DontBoomMe.Settings
             savedSettings = draftSettings.Clone();
             WriteToDisk(savedSettings);
             ApplyToScene(savedSettings, instant: false);
-            OnSettingsApplied?.Invoke(savedSettings);
         }
 
         /// <summary>
-        /// 放弃未保存的草稿改动，并恢复相机与手牌到修改前的已保存状态。
+        /// 放弃未保存的草稿改动，并恢复相机与 HUD 到修改前的已保存状态。
         /// </summary>
         public void DiscardDraftAndRestore()
         {
@@ -160,10 +163,17 @@ namespace DontBoomMe.Settings
 
         private void ApplyToScene(GameSettingsData data, bool instant)
         {
-            if (perspectiveController != null && data != null)
+            if (data == null)
+            {
+                return;
+            }
+
+            if (perspectiveController != null)
             {
                 perspectiveController.ApplySettings(data, instant);
             }
+
+            OnSettingsApplied?.Invoke(data);
         }
 
         private void WriteToDisk(GameSettingsData data)

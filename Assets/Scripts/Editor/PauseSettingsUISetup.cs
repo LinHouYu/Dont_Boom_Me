@@ -5,16 +5,17 @@ using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 using DontBoomMe.Card.Input;
-using DontBoomMe.Card.Layout;
 using DontBoomMe.Card.Table;
+using DontBoomMe.Network;
 using DontBoomMe.Settings;
 using DontBoomMe.UI;
 
 namespace DontBoomMe.EditorTools
 {
     /// <summary>
-    /// 编辑器一键搭建脚本：为当前场景配置明亮轻卡通桌游风暂停菜单、全屏设置面板、
-    /// 纯新输入系统 EventSystem 以及本地配置与视角切换系统。
+    /// 编辑器一键搭建脚本：为当前场景配置明亮轻卡通桌游风暂停菜单（含联机大厅入口）、
+    /// 全屏设置面板（视角设置 + UI设置双页）、卡通像素风游戏内信息 HUD、局域网联机大厅 UI、
+    /// 纯新输入系统 EventSystem 以及网络与本地配置管理器。
     /// </summary>
     public static class PauseSettingsUISetup
     {
@@ -29,15 +30,17 @@ namespace DontBoomMe.EditorTools
         private static readonly Color LightWoodCardColor = new Color(0.95f, 0.89f, 0.77f, 1f);
         private static readonly Color DarkBrownTextColor = new Color(0.29f, 0.21f, 0.14f, 1f);
         private static readonly Color MutedBrownTextColor = new Color(0.48f, 0.37f, 0.27f, 1f);
-        private static readonly Color OutlineColor = new Color(0.29f, 0.21f, 0.14f, 0.95f);
+        private static readonly Color OutlineColor = new Color(0.20f, 0.14f, 0.09f, 0.96f);
         private static readonly Color ShadowColor = new Color(0.18f, 0.12f, 0.08f, 0.35f);
 
         private static readonly Color GrassGreenColor = new Color(0.30f, 0.75f, 0.35f, 1f);
         private static readonly Color BrightBlueColor = new Color(0.18f, 0.62f, 0.95f, 1f);
+        private static readonly Color VibrantPurpleColor = new Color(0.55f, 0.38f, 0.92f, 1f);
         private static readonly Color BrightYellowColor = new Color(0.99f, 0.79f, 0.18f, 1f);
         private static readonly Color TomatoRedColor = new Color(0.93f, 0.33f, 0.29f, 1f);
         private static readonly Color SoftNeutralColor = new Color(0.86f, 0.82f, 0.75f, 1f);
         private static readonly Color WarmOrangeColor = new Color(0.97f, 0.57f, 0.24f, 1f);
+        private static readonly Color HudDarkBadgeColor = new Color(0.16f, 0.13f, 0.10f, 0.92f);
 
         [MenuItem("DontBoomMe/搭建暂停菜单与设置面板 UI")]
         public static void BuildPauseAndSettingsUI()
@@ -52,6 +55,7 @@ namespace DontBoomMe.EditorTools
 
             EnsureEventSystem();
             GameSettingsManager settingsManager = EnsureSettingsSystem();
+            EnsureNetworkManagers(out LanNetworkClient networkClient, out LanServerScanner serverScanner);
 
             // 清理旧 Canvas 防止重复生成
             GameObject existingCanvas = GameObject.Find("GameUICanvas");
@@ -74,8 +78,13 @@ namespace DontBoomMe.EditorTools
 
             PauseMenuController pauseController = canvasObj.AddComponent<PauseMenuController>();
             SettingsPanelController settingsController = canvasObj.AddComponent<SettingsPanelController>();
+            GameHudOverlayController hudController = canvasObj.AddComponent<GameHudOverlayController>();
+            LanLobbyController lobbyController = canvasObj.AddComponent<LanLobbyController>();
 
-            // 2. 左上角圆角正方形齿轮设置按钮
+            // 2. 游戏内卡通像素风格信息 HUD（置底于弹窗之下、牌桌之上）
+            BuildGameHudOverlay(canvasObj.transform, hudController, settingsManager, networkClient, cartoonFrame, chineseFont);
+
+            // 3. 左上角圆角正方形齿轮设置按钮
             Button topLeftBtn = CreateSquareIconButton(
                 canvasObj.transform,
                 "TopLeftSettingsButton",
@@ -89,7 +98,7 @@ namespace DontBoomMe.EditorTools
             topLeftRt.pivot = new Vector2(0f, 1f);
             topLeftRt.anchoredPosition = new Vector2(32f, -32f);
 
-            // 3. 左侧滑出暂停菜单
+            // 4. 左侧滑出暂停菜单（在 RestartButton 正下方新增「联机大厅」按钮）
             GameObject menuOverlay = CreateFullStretchObject(canvasObj.transform, "PauseMenuOverlay");
             CanvasGroup backdropGroup = menuOverlay.AddComponent<CanvasGroup>();
 
@@ -116,24 +125,207 @@ namespace DontBoomMe.EditorTools
             ConfigureShadow(menuPanelObj.GetComponent<Shadow>(), new Vector2(8f, -8f));
 
             VerticalLayoutGroup menuLayout = menuPanelObj.AddComponent<VerticalLayoutGroup>();
-            menuLayout.padding = new RectOffset(38, 38, 52, 52);
-            menuLayout.spacing = 28f;
+            menuLayout.padding = new RectOffset(38, 38, 44, 44);
+            menuLayout.spacing = 22f;
             menuLayout.childAlignment = TextAnchor.UpperCenter;
             menuLayout.childControlWidth = true;
             menuLayout.childControlHeight = false;
             menuLayout.childForceExpandWidth = true;
             menuLayout.childForceExpandHeight = false;
 
-            Text menuTitle = CreateText(menuPanelObj.transform, "MenuTitle", "暂停菜单", chineseFont, 50, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
-            menuTitle.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 76f);
+            Text menuTitle = CreateText(menuPanelObj.transform, "MenuTitle", "暂停菜单", chineseFont, 48, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
+            menuTitle.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 68f);
 
-            Button resumeBtn = CreateCartoonButton(menuPanelObj.transform, "ResumeButton", "继续游戏", chineseFont, 36, cartoonFrame, GrassGreenColor, Color.white, 108f);
-            Button restartBtn = CreateCartoonButton(menuPanelObj.transform, "RestartButton", "重开游戏", chineseFont, 36, cartoonFrame, BrightBlueColor, Color.white, 108f);
-            Button settingsBtn = CreateCartoonButton(menuPanelObj.transform, "SettingsButton", "设置", chineseFont, 36, cartoonFrame, BrightYellowColor, DarkBrownTextColor, 108f);
-            Button quitBtn = CreateCartoonButton(menuPanelObj.transform, "QuitButton", "退出游戏", chineseFont, 36, cartoonFrame, TomatoRedColor, Color.white, 108f);
+            Button resumeBtn = CreateCartoonButton(menuPanelObj.transform, "ResumeButton", "继续游戏", chineseFont, 34, cartoonFrame, GrassGreenColor, Color.white, 96f);
+            Button restartBtn = CreateCartoonButton(menuPanelObj.transform, "RestartButton", "重开游戏", chineseFont, 34, cartoonFrame, BrightBlueColor, Color.white, 96f);
+            Button onlineLobbyBtn = CreateCartoonButton(menuPanelObj.transform, "OnlineLobbyButton", "联机大厅", chineseFont, 34, cartoonFrame, VibrantPurpleColor, Color.white, 96f);
+            Button settingsBtn = CreateCartoonButton(menuPanelObj.transform, "SettingsButton", "设置", chineseFont, 34, cartoonFrame, BrightYellowColor, DarkBrownTextColor, 96f);
+            Button quitBtn = CreateCartoonButton(menuPanelObj.transform, "QuitButton", "退出游戏", chineseFont, 34, cartoonFrame, TomatoRedColor, Color.white, 96f);
 
-            // 4. 全屏掉落设置面板
-            GameObject settingsRoot = CreateFullStretchObject(canvasObj.transform, "SettingsPanelRoot");
+            // 5. 全屏掉落设置面板（视角设置 + UI设置）
+            BuildSettingsPanel(
+                canvasObj.transform,
+                settingsController,
+                settingsManager,
+                roundedRect,
+                cartoonFrame,
+                circleHandle,
+                chineseFont,
+                out GameObject settingsRoot,
+                out GameObject previewOverlay,
+                out GameObject unsavedDialog,
+                out GameObject resetDialog);
+
+            // 6. 卡通风格局域网联机大厅 UI
+            BuildLanLobbyPanel(
+                canvasObj.transform,
+                lobbyController,
+                serverScanner,
+                networkClient,
+                roundedRect,
+                cartoonFrame,
+                chineseFont,
+                out GameObject lobbyRoot);
+
+            // 7. 绑定暂停菜单控制器引用
+            CardInputHandler inputHandler = Object.FindAnyObjectByType<CardInputHandler>();
+            CardDealFlow dealFlow = Object.FindAnyObjectByType<CardDealFlow>();
+
+            pauseController.EditorBindReferences(
+                inputHandler,
+                dealFlow,
+                settingsController,
+                lobbyController,
+                topLeftBtn,
+                menuOverlay,
+                backdropGroup,
+                backdropBtn,
+                menuPanelRt,
+                resumeBtn,
+                restartBtn,
+                onlineLobbyBtn,
+                settingsBtn,
+                quitBtn);
+
+            // 默认隐藏覆盖层
+            menuOverlay.SetActive(false);
+            settingsRoot.SetActive(false);
+            previewOverlay.SetActive(false);
+            unsavedDialog.SetActive(false);
+            resetDialog.SetActive(false);
+            lobbyRoot.SetActive(false);
+
+            EditorUtility.SetDirty(canvasObj);
+            EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
+            EditorSceneManager.SaveOpenScenes();
+
+            Debug.Log("[PauseSettingsUISetup] 暂停菜单（含联机大厅）、设置面板（视角+UI设置）、卡通像素 HUD 与联机大厅 UI 搭建完成并已保存场景。");
+        }
+
+        private static void BuildGameHudOverlay(
+            Transform canvasParent,
+            GameHudOverlayController hudController,
+            GameSettingsManager settingsManager,
+            LanNetworkClient networkClient,
+            Sprite cartoonFrame,
+            Font chineseFont)
+        {
+            GameObject hudRoot = new GameObject("游戏内信息HUD", typeof(RectTransform), typeof(Image), typeof(CanvasGroup), typeof(Shadow));
+            hudRoot.transform.SetParent(canvasParent, false);
+
+            RectTransform hudRt = hudRoot.GetComponent<RectTransform>();
+            hudRt.anchorMin = new Vector2(1f, 1f);
+            hudRt.anchorMax = new Vector2(1f, 1f);
+            hudRt.pivot = new Vector2(1f, 1f);
+            hudRt.sizeDelta = new Vector2(276f, 214f);
+            hudRt.anchoredPosition = new Vector2(-24f, -24f);
+
+            Image hudBg = hudRoot.GetComponent<Image>();
+            hudBg.sprite = cartoonFrame;
+            hudBg.type = Image.Type.Sliced;
+            hudBg.pixelsPerUnitMultiplier = 1.6f;
+            hudBg.color = HudDarkBadgeColor;
+            hudBg.raycastTarget = false;
+
+            CanvasGroup hudCg = hudRoot.GetComponent<CanvasGroup>();
+            hudCg.blocksRaycasts = false;
+            hudCg.interactable = false;
+            ConfigureShadow(hudRoot.GetComponent<Shadow>(), new Vector2(4f, -4f));
+
+            VerticalLayoutGroup v = hudRoot.AddComponent<VerticalLayoutGroup>();
+            v.padding = new RectOffset(20, 20, 14, 14);
+            v.spacing = 4f;
+            v.childAlignment = TextAnchor.UpperCenter;
+            v.childControlWidth = true;
+            v.childControlHeight = false;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            ContentSizeFitter fitter = hudRoot.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            CreateHudMetricRow(hudRoot.transform, "FpsRow", "FPS", "60", chineseFont, out GameObject fpsRow, out Text fpsVal);
+            CreateHudMetricRow(hudRoot.transform, "PingRow", "PING", "--ms", chineseFont, out GameObject pingRow, out Text pingVal);
+            CreateHudMetricRow(hudRoot.transform, "TotalPlayersRow", "玩家人数", "1", chineseFont, out GameObject totalRow, out Text totalVal);
+            CreateHudMetricRow(hudRoot.transform, "AlivePlayersRow", "幸存玩家", "1", chineseFont, out GameObject aliveRow, out Text aliveVal);
+            CreateHudMetricRow(hudRoot.transform, "SpectatorsRow", "观战玩家", "0", chineseFont, out GameObject specRow, out Text specVal);
+
+            hudController.EditorBindReferences(
+                settingsManager,
+                networkClient,
+                hudRoot,
+                hudRt,
+                hudCg,
+                chineseFont,
+                fpsRow,
+                fpsVal,
+                pingRow,
+                pingVal,
+                totalRow,
+                totalVal,
+                aliveRow,
+                aliveVal,
+                specRow,
+                specVal);
+        }
+
+        private static void CreateHudMetricRow(
+            Transform parent,
+            string rowName,
+            string label,
+            string defaultVal,
+            Font font,
+            out GameObject rowObj,
+            out Text valueText)
+        {
+            rowObj = new GameObject(rowName, typeof(RectTransform), typeof(LayoutElement));
+            rowObj.transform.SetParent(parent, false);
+            rowObj.GetComponent<LayoutElement>().preferredHeight = 34f;
+            rowObj.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 34f);
+
+            HorizontalLayoutGroup h = rowObj.AddComponent<HorizontalLayoutGroup>();
+            h.spacing = 8f;
+            h.childAlignment = TextAnchor.MiddleCenter;
+            h.childControlWidth = true;
+            h.childControlHeight = true;
+            h.childForceExpandWidth = true;
+            h.childForceExpandHeight = true;
+
+            Text caption = CreateText(rowObj.transform, "Label", label, font, 24, FontStyle.Bold, new Color(0.99f, 0.94f, 0.80f, 1f), TextAnchor.MiddleLeft);
+            caption.raycastTarget = false;
+            ApplyPixelCartoonTextStyle(caption);
+
+            valueText = CreateText(rowObj.transform, "Value", defaultVal, font, 26, FontStyle.Bold, Color.white, TextAnchor.MiddleRight);
+            valueText.raycastTarget = false;
+            ApplyPixelCartoonTextStyle(valueText);
+        }
+
+        private static void ApplyPixelCartoonTextStyle(Text text)
+        {
+            Outline outline = text.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(0.08f, 0.06f, 0.04f, 1f);
+            outline.effectDistance = new Vector2(2f, -2f);
+
+            Shadow pixelDrop = text.gameObject.AddComponent<Shadow>();
+            pixelDrop.effectColor = new Color(0.04f, 0.03f, 0.02f, 0.95f);
+            pixelDrop.effectDistance = new Vector2(2f, -3f);
+        }
+
+        private static void BuildSettingsPanel(
+            Transform canvasParent,
+            SettingsPanelController settingsController,
+            GameSettingsManager settingsManager,
+            Sprite roundedRect,
+            Sprite cartoonFrame,
+            Sprite circleHandle,
+            Font chineseFont,
+            out GameObject settingsRoot,
+            out GameObject previewOverlay,
+            out GameObject unsavedDialog,
+            out GameObject resetDialog)
+        {
+            settingsRoot = CreateFullStretchObject(canvasParent, "SettingsPanelRoot");
             GameObject settingsContent = CreateFullStretchObject(settingsRoot.transform, "SettingsPanelContent");
             RectTransform settingsContentRt = settingsContent.GetComponent<RectTransform>();
             Image settingsBg = settingsContent.AddComponent<Image>();
@@ -149,10 +341,9 @@ namespace DontBoomMe.EditorTools
             topBarRt.sizeDelta = new Vector2(0f, 130f);
             topBarRt.anchoredPosition = Vector2.zero;
 
-            Text settingsTitle = CreateText(topBar.transform, "SettingsTitle", "游戏设置", chineseFont, 56, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
+            Text settingsTitle = CreateText(topBar.transform, "SettingsTitle", "游戏设置", chineseFont, 54, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
             StretchToParent(settingsTitle.GetComponent<RectTransform>());
 
-            // 右上角返回按钮
             Button backBtn = CreateCartoonButton(topBar.transform, "BackButton", "返回", chineseFont, 32, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 76f);
             RectTransform backBtnRt = backBtn.GetComponent<RectTransform>();
             backBtnRt.anchorMin = new Vector2(1f, 0.5f);
@@ -165,8 +356,8 @@ namespace DontBoomMe.EditorTools
             GameObject bodyCard = new GameObject("SettingsCard", typeof(RectTransform), typeof(Image), typeof(Shadow));
             bodyCard.transform.SetParent(settingsContent.transform, false);
             RectTransform bodyCardRt = bodyCard.GetComponent<RectTransform>();
-            bodyCardRt.anchorMin = new Vector2(0.08f, 0.16f);
-            bodyCardRt.anchorMax = new Vector2(0.92f, 0.86f);
+            bodyCardRt.anchorMin = new Vector2(0.08f, 0.155f);
+            bodyCardRt.anchorMax = new Vector2(0.92f, 0.865f);
             bodyCardRt.offsetMin = Vector2.zero;
             bodyCardRt.offsetMax = Vector2.zero;
 
@@ -178,58 +369,115 @@ namespace DontBoomMe.EditorTools
             ConfigureShadow(bodyCard.GetComponent<Shadow>(), new Vector2(6f, -6f));
 
             VerticalLayoutGroup cardLayout = bodyCard.AddComponent<VerticalLayoutGroup>();
-            cardLayout.padding = new RectOffset(64, 64, 44, 38);
-            cardLayout.spacing = 26f;
+            cardLayout.padding = new RectOffset(64, 64, 34, 28);
+            cardLayout.spacing = 20f;
             cardLayout.childAlignment = TextAnchor.UpperCenter;
             cardLayout.childControlWidth = true;
             cardLayout.childControlHeight = false;
             cardLayout.childForceExpandWidth = true;
             cardLayout.childForceExpandHeight = false;
 
-            // 4.1 视角模式左右切换行
+            // PerspectiveModeRow：已删除 ModeCaption，整体居中，PerspectiveLabelText 默认「视角设置」
             GameObject modeRow = new GameObject("PerspectiveModeRow", typeof(RectTransform));
             modeRow.transform.SetParent(bodyCard.transform, false);
-            modeRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 108f);
+            modeRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 92f);
             HorizontalLayoutGroup modeH = modeRow.AddComponent<HorizontalLayoutGroup>();
-            modeH.spacing = 22f;
-            modeH.childAlignment = TextAnchor.MiddleLeft;
+            modeH.spacing = 24f;
+            modeH.childAlignment = TextAnchor.MiddleCenter;
             modeH.childControlWidth = false;
             modeH.childControlHeight = false;
 
-            Text modeCaption = CreateText(modeRow.transform, "ModeCaption", "视角模式", chineseFont, 36, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
-            modeCaption.GetComponent<RectTransform>().sizeDelta = new Vector2(360f, 88f);
-
-            Button prevModeBtn = CreateCartoonButton(modeRow.transform, "PrevModeButton", "◀", chineseFont, 34, cartoonFrame, BrightYellowColor, DarkBrownTextColor, 82f);
-            prevModeBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(96f, 82f);
+            Button prevPageBtn = CreateCartoonButton(modeRow.transform, "PrevModeButton", "◀", chineseFont, 34, cartoonFrame, BrightYellowColor, DarkBrownTextColor, 78f);
+            prevPageBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(96f, 78f);
 
             GameObject modeBadge = new GameObject("ModeLabelBox", typeof(RectTransform), typeof(Image));
             modeBadge.transform.SetParent(modeRow.transform, false);
-            modeBadge.GetComponent<RectTransform>().sizeDelta = new Vector2(440f, 82f);
+            modeBadge.GetComponent<RectTransform>().sizeDelta = new Vector2(440f, 78f);
             Image modeBadgeImg = modeBadge.GetComponent<Image>();
             modeBadgeImg.sprite = cartoonFrame;
             modeBadgeImg.type = Image.Type.Sliced;
             modeBadgeImg.pixelsPerUnitMultiplier = 1.4f;
             modeBadgeImg.color = CreamPanelColor;
 
-            Text perspectiveLabelText = CreateText(modeBadge.transform, "PerspectiveLabelText", "第一人称视角", chineseFont, 36, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
+            Text perspectiveLabelText = CreateText(modeBadge.transform, "PerspectiveLabelText", "视角设置", chineseFont, 36, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
             StretchToParent(perspectiveLabelText.GetComponent<RectTransform>());
 
-            Button nextModeBtn = CreateCartoonButton(modeRow.transform, "NextModeButton", "▶", chineseFont, 34, cartoonFrame, BrightYellowColor, DarkBrownTextColor, 82f);
-            nextModeBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(96f, 82f);
+            Button nextPageBtn = CreateCartoonButton(modeRow.transform, "NextModeButton", "▶", chineseFont, 34, cartoonFrame, BrightYellowColor, DarkBrownTextColor, 78f);
+            nextPageBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(96f, 78f);
 
-            Text perspectiveDescText = CreateText(bodyCard.transform, "PerspectiveDescText", "经典牌桌坐姿视角，立体弧形持牌体验", chineseFont, 26, FontStyle.Normal, MutedBrownTextColor, TextAnchor.MiddleLeft);
-            perspectiveDescText.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 38f);
+            // 分页 1：视角设置（第一人称 FOV / 高度 / 角度 X 轴）
+            GameObject perspectivePageRoot = new GameObject("PerspectiveSettingsPage", typeof(RectTransform));
+            perspectivePageRoot.transform.SetParent(bodyCard.transform, false);
+            perspectivePageRoot.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 410f);
+            VerticalLayoutGroup pLayout = perspectivePageRoot.AddComponent<VerticalLayoutGroup>();
+            pLayout.spacing = 32f;
+            pLayout.padding = new RectOffset(0, 0, 24, 12);
+            pLayout.childAlignment = TextAnchor.UpperCenter;
+            pLayout.childControlWidth = true;
+            pLayout.childControlHeight = false;
+            pLayout.childForceExpandWidth = true;
+            pLayout.childForceExpandHeight = false;
 
-            // 4.2 三条摄像机滑条行（FOV、摄像机高度、摄像机角度 X 轴）
-            CreateSliderRow(bodyCard.transform, "FovRow", "FOV（视野）", chineseFont, roundedRect, circleHandle, BrightBlueColor, out Slider fovSlider, out Text fovValueText);
-            CreateSliderRow(bodyCard.transform, "HeightRow", "摄像机高度", chineseFont, roundedRect, circleHandle, GrassGreenColor, out Slider heightSlider, out Text heightValueText);
-            CreateSliderRow(bodyCard.transform, "PitchXRow", "摄像机角度 (X轴)", chineseFont, roundedRect, circleHandle, WarmOrangeColor, out Slider pitchXSlider, out Text pitchXValueText);
+            CreateSliderRow(perspectivePageRoot.transform, "FovRow", "FOV（视野）", chineseFont, roundedRect, circleHandle, BrightBlueColor, out Slider fovSlider, out Text fovValueText);
+            CreateSliderRow(perspectivePageRoot.transform, "HeightRow", "摄像机高度", chineseFont, roundedRect, circleHandle, GrassGreenColor, out Slider heightSlider, out Text heightValueText);
+            CreateSliderRow(perspectivePageRoot.transform, "PitchXRow", "摄像机角度 (X轴)", chineseFont, roundedRect, circleHandle, WarmOrangeColor, out Slider pitchXSlider, out Text pitchXValueText);
+
+            // 分页 2：UI设置（5项显示开关 + HUD 角落位置 + 缩放 + 透明度）
+            GameObject uiPageRoot = new GameObject("UiSettingsPage", typeof(RectTransform));
+            uiPageRoot.transform.SetParent(bodyCard.transform, false);
+            uiPageRoot.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 430f);
+            VerticalLayoutGroup uiLayout = uiPageRoot.AddComponent<VerticalLayoutGroup>();
+            uiLayout.spacing = 16f;
+            uiLayout.padding = new RectOffset(0, 0, 6, 4);
+            uiLayout.childAlignment = TextAnchor.UpperCenter;
+            uiLayout.childControlWidth = true;
+            uiLayout.childControlHeight = false;
+            uiLayout.childForceExpandWidth = true;
+            uiLayout.childForceExpandHeight = false;
+
+            // 开关行 1（FPS / PING / 玩家人数）
+            GameObject toggleRow1 = new GameObject("HudToggleRow1", typeof(RectTransform));
+            toggleRow1.transform.SetParent(uiPageRoot.transform, false);
+            toggleRow1.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 76f);
+            HorizontalLayoutGroup tr1 = toggleRow1.AddComponent<HorizontalLayoutGroup>();
+            tr1.spacing = 24f;
+            tr1.childAlignment = TextAnchor.MiddleCenter;
+            tr1.childControlWidth = true;
+            tr1.childControlHeight = true;
+            tr1.childForceExpandWidth = true;
+            tr1.childForceExpandHeight = true;
+
+            CreateHudToggleChip(toggleRow1.transform, "ToggleFps", "显示 FPS", chineseFont, cartoonFrame, out Button fpsBtn, out Text fpsStateText);
+            CreateHudToggleChip(toggleRow1.transform, "TogglePing", "显示 PING", chineseFont, cartoonFrame, out Button pingBtn, out Text pingStateText);
+            CreateHudToggleChip(toggleRow1.transform, "ToggleTotalPlayers", "玩家人数", chineseFont, cartoonFrame, out Button totalBtn, out Text totalStateText);
+
+            // 开关行 2（幸存玩家 / 观战玩家 / HUD 位置）
+            GameObject toggleRow2 = new GameObject("HudToggleRow2", typeof(RectTransform));
+            toggleRow2.transform.SetParent(uiPageRoot.transform, false);
+            toggleRow2.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 76f);
+            HorizontalLayoutGroup tr2 = toggleRow2.AddComponent<HorizontalLayoutGroup>();
+            tr2.spacing = 24f;
+            tr2.childAlignment = TextAnchor.MiddleCenter;
+            tr2.childControlWidth = true;
+            tr2.childControlHeight = true;
+            tr2.childForceExpandWidth = true;
+            tr2.childForceExpandHeight = true;
+
+            CreateHudToggleChip(toggleRow2.transform, "ToggleAlivePlayers", "幸存玩家", chineseFont, cartoonFrame, out Button aliveBtn, out Text aliveStateText);
+            CreateHudToggleChip(toggleRow2.transform, "ToggleSpectators", "观战玩家", chineseFont, cartoonFrame, out Button specBtn, out Text specStateText);
+            CreateCornerSelectorChip(toggleRow2.transform, chineseFont, cartoonFrame, out Button prevCornerBtn, out Button nextCornerBtn, out Text cornerLabelText);
+
+            // HUD 缩放与透明度滑条
+            CreateSliderRow(uiPageRoot.transform, "HudScaleRow", "HUD 缩放", chineseFont, roundedRect, circleHandle, VibrantPurpleColor, out Slider hudScaleSlider, out Text hudScaleValueText);
+            CreateSliderRow(uiPageRoot.transform, "HudOpacityRow", "HUD 透明度", chineseFont, roundedRect, circleHandle, BrightBlueColor, out Slider hudOpacitySlider, out Text hudOpacityValueText);
+
+            uiPageRoot.SetActive(false);
 
             // 状态提示行
-            Text statusHintText = CreateText(bodyCard.transform, "StatusHintText", "", chineseFont, 28, FontStyle.Bold, TomatoRedColor, TextAnchor.MiddleCenter);
-            statusHintText.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 44f);
+            Text statusHintText = CreateText(bodyCard.transform, "StatusHintText", "", chineseFont, 26, FontStyle.Bold, TomatoRedColor, TextAnchor.MiddleCenter);
+            statusHintText.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 38f);
 
-            // 4.3 底栏（左下重置、中偏右预览、右下保存和应用）
+            // 底栏
             GameObject bottomBar = new GameObject("BottomBar", typeof(RectTransform));
             bottomBar.transform.SetParent(settingsContent.transform, false);
             RectTransform bottomBarRt = bottomBar.GetComponent<RectTransform>();
@@ -262,15 +510,15 @@ namespace DontBoomMe.EditorTools
             saveRt.sizeDelta = new Vector2(280f, 86f);
             saveRt.anchoredPosition = Vector2.zero;
 
-            // 5. 预览模式悬浮条
-            GameObject previewOverlay = CreateFullStretchObject(canvasObj.transform, "PreviewOverlayRoot");
+            // 预览模式悬浮条
+            previewOverlay = CreateFullStretchObject(canvasParent, "PreviewOverlayRoot");
             GameObject previewBanner = new GameObject("PreviewBanner", typeof(RectTransform), typeof(Image), typeof(Shadow));
             previewBanner.transform.SetParent(previewOverlay.transform, false);
             RectTransform bannerRt = previewBanner.GetComponent<RectTransform>();
             bannerRt.anchorMin = new Vector2(0.5f, 1f);
             bannerRt.anchorMax = new Vector2(0.5f, 1f);
             bannerRt.pivot = new Vector2(0.5f, 1f);
-            bannerRt.sizeDelta = new Vector2(620f, 94f);
+            bannerRt.sizeDelta = new Vector2(880f, 94f);
             bannerRt.anchoredPosition = new Vector2(0f, -26f);
 
             Image bannerImg = previewBanner.GetComponent<Image>();
@@ -280,24 +528,32 @@ namespace DontBoomMe.EditorTools
             bannerImg.color = CreamPanelColor;
             ConfigureShadow(previewBanner.GetComponent<Shadow>(), new Vector2(4f, -4f));
 
-            Text previewTip = CreateText(previewBanner.transform, "PreviewTipText", "正在预览当前设置效果", chineseFont, 30, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
+            Text previewTip = CreateText(previewBanner.transform, "PreviewTipText", "正在预览当前设置效果", chineseFont, 26, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
             RectTransform previewTipRt = previewTip.GetComponent<RectTransform>();
             previewTipRt.anchorMin = new Vector2(0f, 0f);
-            previewTipRt.anchorMax = new Vector2(0.62f, 1f);
-            previewTipRt.offsetMin = new Vector2(28f, 0f);
+            previewTipRt.anchorMax = new Vector2(0.54f, 1f);
+            previewTipRt.offsetMin = new Vector2(26f, 0f);
             previewTipRt.offsetMax = Vector2.zero;
 
-            Button exitPreviewBtn = CreateCartoonButton(previewBanner.transform, "ExitPreviewButton", "返回设置", chineseFont, 28, cartoonFrame, BrightYellowColor, DarkBrownTextColor, 64f);
+            Button previewCycleCornerBtn = CreateCartoonButton(previewBanner.transform, "PreviewCycleCornerButton", "切换角落", chineseFont, 24, cartoonFrame, BrightBlueColor, Color.white, 62f);
+            RectTransform cycleRt = previewCycleCornerBtn.GetComponent<RectTransform>();
+            cycleRt.anchorMin = new Vector2(1f, 0.5f);
+            cycleRt.anchorMax = new Vector2(1f, 0.5f);
+            cycleRt.pivot = new Vector2(1f, 0.5f);
+            cycleRt.sizeDelta = new Vector2(170f, 62f);
+            cycleRt.anchoredPosition = new Vector2(-216f, 0f);
+
+            Button exitPreviewBtn = CreateCartoonButton(previewBanner.transform, "ExitPreviewButton", "返回设置", chineseFont, 26, cartoonFrame, BrightYellowColor, DarkBrownTextColor, 62f);
             RectTransform exitPrevRt = exitPreviewBtn.GetComponent<RectTransform>();
             exitPrevRt.anchorMin = new Vector2(1f, 0.5f);
             exitPrevRt.anchorMax = new Vector2(1f, 0.5f);
             exitPrevRt.pivot = new Vector2(1f, 0.5f);
-            exitPrevRt.sizeDelta = new Vector2(190f, 64f);
+            exitPrevRt.sizeDelta = new Vector2(180f, 62f);
             exitPrevRt.anchoredPosition = new Vector2(-18f, 0f);
 
-            // 6. 未保存修改确认弹窗（保存并返回 / 放弃修改 / 取消）
-            GameObject unsavedDialog = CreateDialogOverlay(
-                canvasObj.transform,
+            // 未保存修改确认弹窗
+            unsavedDialog = CreateDialogOverlay(
+                canvasParent,
                 "UnsavedConfirmDialog",
                 "未保存的改动",
                 "检测到你修改了设置但尚未保存，是否保存这些改动？",
@@ -314,12 +570,12 @@ namespace DontBoomMe.EditorTools
             Button unsavedCancelBtn = CreateCartoonButton(unsavedBtnRow, "CancelButton", "取消", chineseFont, 28, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 78f);
             unsavedCancelBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(150f, 78f);
 
-            // 7. 重置确认弹窗（确认重置 / 取消）
-            GameObject resetDialog = CreateDialogOverlay(
-                canvasObj.transform,
+            // 重置确认弹窗
+            resetDialog = CreateDialogOverlay(
+                canvasParent,
                 "ResetConfirmDialog",
                 "确认重置设置",
-                "确定要将第一人称与俯视视角的所有参数重置为默认值吗？",
+                "确定要将视角设置与 UI 显示的所有参数重置为默认值吗？",
                 chineseFont,
                 cartoonFrame,
                 out Transform resetBtnRow);
@@ -330,24 +586,6 @@ namespace DontBoomMe.EditorTools
             Button resetCancelBtn = CreateCartoonButton(resetBtnRow, "CancelResetButton", "取消", chineseFont, 30, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 78f);
             resetCancelBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(180f, 78f);
 
-            // 8. 绑定控制器引用
-            CardInputHandler inputHandler = Object.FindAnyObjectByType<CardInputHandler>();
-            CardDealFlow dealFlow = Object.FindAnyObjectByType<CardDealFlow>();
-
-            pauseController.EditorBindReferences(
-                inputHandler,
-                dealFlow,
-                settingsController,
-                topLeftBtn,
-                menuOverlay,
-                backdropGroup,
-                backdropBtn,
-                menuPanelRt,
-                resumeBtn,
-                restartBtn,
-                settingsBtn,
-                quitBtn);
-
             settingsController.EditorBindReferences(
                 settingsManager,
                 settingsRoot,
@@ -357,18 +595,38 @@ namespace DontBoomMe.EditorTools
                 previewBtn,
                 saveBtn,
                 statusHintText,
-                prevModeBtn,
-                nextModeBtn,
+                prevPageBtn,
+                nextPageBtn,
                 perspectiveLabelText,
-                perspectiveDescText,
+                perspectivePageRoot,
+                uiPageRoot,
                 fovSlider,
                 fovValueText,
                 heightSlider,
                 heightValueText,
                 pitchXSlider,
                 pitchXValueText,
+                fpsBtn,
+                fpsStateText,
+                pingBtn,
+                pingStateText,
+                totalBtn,
+                totalStateText,
+                aliveBtn,
+                aliveStateText,
+                specBtn,
+                specStateText,
+                prevCornerBtn,
+                nextCornerBtn,
+                cornerLabelText,
+                hudScaleSlider,
+                hudScaleValueText,
+                hudOpacitySlider,
+                hudOpacityValueText,
                 previewOverlay,
                 exitPreviewBtn,
+                previewCycleCornerBtn,
+                previewTip,
                 unsavedDialog,
                 unsavedSaveBtn,
                 unsavedDiscardBtn,
@@ -376,19 +634,425 @@ namespace DontBoomMe.EditorTools
                 resetDialog,
                 resetConfirmBtn,
                 resetCancelBtn);
+        }
 
-            // 默认隐藏覆盖层
-            menuOverlay.SetActive(false);
-            settingsRoot.SetActive(false);
-            previewOverlay.SetActive(false);
-            unsavedDialog.SetActive(false);
-            resetDialog.SetActive(false);
+        private static void BuildLanLobbyPanel(
+            Transform canvasParent,
+            LanLobbyController lobbyController,
+            LanServerScanner serverScanner,
+            LanNetworkClient networkClient,
+            Sprite roundedRect,
+            Sprite cartoonFrame,
+            Font chineseFont,
+            out GameObject lobbyRoot)
+        {
+            lobbyRoot = CreateFullStretchObject(canvasParent, "LanLobbyRoot");
+            Image bg = lobbyRoot.AddComponent<Image>();
+            bg.color = CreamPanelColor;
 
-            EditorUtility.SetDirty(canvasObj);
-            EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
-            EditorSceneManager.SaveOpenScenes();
+            // 顶栏
+            GameObject topBar = new GameObject("TopBar", typeof(RectTransform));
+            topBar.transform.SetParent(lobbyRoot.transform, false);
+            RectTransform topBarRt = topBar.GetComponent<RectTransform>();
+            topBarRt.anchorMin = new Vector2(0f, 1f);
+            topBarRt.anchorMax = new Vector2(1f, 1f);
+            topBarRt.pivot = new Vector2(0.5f, 1f);
+            topBarRt.sizeDelta = new Vector2(0f, 130f);
 
-            Debug.Log("[PauseSettingsUISetup] 暂停菜单与设置面板 UI 搭建完成并已保存场景。");
+            Text headerTitle = CreateText(topBar.transform, "HeaderTitle", "联机大厅", chineseFont, 54, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
+            StretchToParent(headerTitle.GetComponent<RectTransform>());
+
+            Button closeBtn = CreateCartoonButton(topBar.transform, "CloseLobbyButton", "返回", chineseFont, 32, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 76f);
+            RectTransform closeRt = closeBtn.GetComponent<RectTransform>();
+            closeRt.anchorMin = new Vector2(1f, 0.5f);
+            closeRt.anchorMax = new Vector2(1f, 0.5f);
+            closeRt.pivot = new Vector2(1f, 0.5f);
+            closeRt.sizeDelta = new Vector2(180f, 76f);
+            closeRt.anchoredPosition = new Vector2(-42f, 0f);
+
+            // 主卡片
+            GameObject mainCard = new GameObject("LobbyCard", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            mainCard.transform.SetParent(lobbyRoot.transform, false);
+            RectTransform cardRt = mainCard.GetComponent<RectTransform>();
+            cardRt.anchorMin = new Vector2(0.08f, 0.08f);
+            cardRt.anchorMax = new Vector2(0.92f, 0.87f);
+            cardRt.offsetMin = Vector2.zero;
+            cardRt.offsetMax = Vector2.zero;
+
+            Image cardImg = mainCard.GetComponent<Image>();
+            cardImg.sprite = cartoonFrame;
+            cardImg.type = Image.Type.Sliced;
+            cardImg.pixelsPerUnitMultiplier = 1.2f;
+            cardImg.color = LightWoodCardColor;
+            ConfigureShadow(mainCard.GetComponent<Shadow>(), new Vector2(6f, -6f));
+
+            // 视图 1：局域网服务器扫描列表
+            GameObject serverListView = CreateFullStretchObject(mainCard.transform, "ServerListView");
+
+            Text scanStatusText = CreateText(serverListView.transform, "ScanStatusText", "正在自动扫描局域网服务器...", chineseFont, 28, FontStyle.Bold, MutedBrownTextColor, TextAnchor.MiddleLeft);
+            RectTransform statusRt = scanStatusText.GetComponent<RectTransform>();
+            statusRt.anchorMin = new Vector2(0f, 1f);
+            statusRt.anchorMax = new Vector2(0.75f, 1f);
+            statusRt.pivot = new Vector2(0f, 1f);
+            statusRt.sizeDelta = new Vector2(0f, 64f);
+            statusRt.anchoredPosition = new Vector2(46f, -26f);
+
+            Button refreshBtn = CreateCartoonButton(serverListView.transform, "RefreshScanButton", "刷新扫描", chineseFont, 28, cartoonFrame, BrightBlueColor, Color.white, 64f);
+            RectTransform refreshRt = refreshBtn.GetComponent<RectTransform>();
+            refreshRt.anchorMin = new Vector2(1f, 1f);
+            refreshRt.anchorMax = new Vector2(1f, 1f);
+            refreshRt.pivot = new Vector2(1f, 1f);
+            refreshRt.sizeDelta = new Vector2(200f, 64f);
+            refreshRt.anchoredPosition = new Vector2(-46f, -26f);
+
+            Transform serverListContainer = CreateScrollList(serverListView.transform, "ServerScrollView", new Vector2(46f, 92f), new Vector2(-46f, -108f));
+
+            // 角落极小的「手动输入 IP」按钮
+            Button manualCornerBtn = CreateCartoonButton(serverListView.transform, "ManualIpCornerButton", "手动输入 IP", chineseFont, 22, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 48f);
+            RectTransform manualCornerRt = manualCornerBtn.GetComponent<RectTransform>();
+            manualCornerRt.anchorMin = new Vector2(0f, 0f);
+            manualCornerRt.anchorMax = new Vector2(0f, 0f);
+            manualCornerRt.pivot = new Vector2(0f, 0f);
+            manualCornerRt.sizeDelta = new Vector2(184f, 48f);
+            manualCornerRt.anchoredPosition = new Vector2(42f, 24f);
+
+            // 视图 2：房间大厅
+            GameObject roomLobbyView = CreateFullStretchObject(mainCard.transform, "RoomLobbyView");
+
+            Text roomTitleText = CreateText(roomLobbyView.transform, "RoomTitleText", "房间大厅", chineseFont, 38, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
+            RectTransform rtTitle = roomTitleText.GetComponent<RectTransform>();
+            rtTitle.anchorMin = new Vector2(0f, 1f);
+            rtTitle.anchorMax = new Vector2(1f, 1f);
+            rtTitle.pivot = new Vector2(0.5f, 1f);
+            rtTitle.sizeDelta = new Vector2(-92f, 60f);
+            rtTitle.anchoredPosition = new Vector2(0f, -26f);
+
+            Text roomStatusText = CreateText(roomLobbyView.transform, "RoomStatusText", "等待玩家加入...", chineseFont, 26, FontStyle.Normal, MutedBrownTextColor, TextAnchor.MiddleLeft);
+            RectTransform rtStatus = roomStatusText.GetComponent<RectTransform>();
+            rtStatus.anchorMin = new Vector2(0f, 1f);
+            rtStatus.anchorMax = new Vector2(1f, 1f);
+            rtStatus.pivot = new Vector2(0.5f, 1f);
+            rtStatus.sizeDelta = new Vector2(-92f, 42f);
+            rtStatus.anchoredPosition = new Vector2(0f, -86f);
+
+            Transform playerListContainer = CreateScrollList(roomLobbyView.transform, "PlayerScrollView", new Vector2(46f, 124f), new Vector2(-46f, -142f));
+
+            Button leaveRoomBtn = CreateCartoonButton(roomLobbyView.transform, "LeaveRoomButton", "离开房间", chineseFont, 30, cartoonFrame, TomatoRedColor, Color.white, 76f);
+            RectTransform leaveRt = leaveRoomBtn.GetComponent<RectTransform>();
+            leaveRt.anchorMin = new Vector2(0f, 0f);
+            leaveRt.anchorMax = new Vector2(0f, 0f);
+            leaveRt.pivot = new Vector2(0f, 0f);
+            leaveRt.sizeDelta = new Vector2(220f, 76f);
+            leaveRt.anchoredPosition = new Vector2(46f, 26f);
+
+            Button readyToggleBtn = CreateCartoonButton(roomLobbyView.transform, "ReadyToggleButton", "准备", chineseFont, 32, cartoonFrame, GrassGreenColor, Color.white, 76f);
+            RectTransform readyRt = readyToggleBtn.GetComponent<RectTransform>();
+            readyRt.anchorMin = new Vector2(1f, 0f);
+            readyRt.anchorMax = new Vector2(1f, 0f);
+            readyRt.pivot = new Vector2(1f, 0f);
+            readyRt.sizeDelta = new Vector2(240f, 76f);
+            readyRt.anchoredPosition = new Vector2(-46f, 26f);
+            Text readyBtnText = readyToggleBtn.GetComponentInChildren<Text>();
+
+            Button startGameBtn = CreateCartoonButton(roomLobbyView.transform, "StartGameButton", "开始游戏", chineseFont, 32, cartoonFrame, GrassGreenColor, Color.white, 76f);
+            RectTransform startRt = startGameBtn.GetComponent<RectTransform>();
+            startRt.anchorMin = new Vector2(1f, 0f);
+            startRt.anchorMax = new Vector2(1f, 0f);
+            startRt.pivot = new Vector2(1f, 0f);
+            startRt.sizeDelta = new Vector2(260f, 76f);
+            startRt.anchoredPosition = new Vector2(-46f, 26f);
+
+            roomLobbyView.SetActive(false);
+
+            // 弹窗 1：手动输入 IP
+            GameObject manualDialog = CreateModalBox(lobbyRoot.transform, "ManualIpDialog", "手动连接服务器", new Vector2(740f, 470f), chineseFont, cartoonFrame, out Transform manualBox);
+            InputField manualIpInput = CreateCartoonInputField(manualBox, "IpInput", "输入局域网 IP（如 192.168.1.100）", chineseFont, roundedRect, 68f);
+            InputField manualPortInput = CreateCartoonInputField(manualBox, "PortInput", "端口（默认 5000）", chineseFont, roundedRect, 68f);
+            Text manualErrText = CreateText(manualBox, "ManualIpErrorText", "", chineseFont, 24, FontStyle.Bold, TomatoRedColor, TextAnchor.MiddleCenter);
+            manualErrText.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 34f);
+
+            GameObject manualBtnRow = CreateHorizontalButtonRow(manualBox);
+            Button manualCancelBtn = CreateCartoonButton(manualBtnRow.transform, "CancelButton", "取消", chineseFont, 28, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 72f);
+            manualCancelBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(180f, 72f);
+            Button manualConfirmBtn = CreateCartoonButton(manualBtnRow.transform, "ConfirmButton", "下一步", chineseFont, 28, cartoonFrame, BrightBlueColor, Color.white, 72f);
+            manualConfirmBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(220f, 72f);
+            manualDialog.SetActive(false);
+
+            // 弹窗 2：输入昵称加入（含输入框下方红字重名提示）
+            GameObject nickDialog = CreateModalBox(lobbyRoot.transform, "NicknameDialog", "输入玩家昵称", new Vector2(740f, 460f), chineseFont, cartoonFrame, out Transform nickBox);
+            Text nickTargetServerText = CreateText(nickBox, "TargetServerText", "目标房间：局域网房间", chineseFont, 26, FontStyle.Normal, MutedBrownTextColor, TextAnchor.MiddleCenter);
+            nickTargetServerText.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 40f);
+
+            InputField nickInput = CreateCartoonInputField(nickBox, "NicknameInput", "请输入你的昵称...", chineseFont, roundedRect, 74f);
+            Text nickErrText = CreateText(nickBox, "NicknameErrorText", "", chineseFont, 26, FontStyle.Bold, TomatoRedColor, TextAnchor.MiddleCenter);
+            nickErrText.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 40f);
+
+            GameObject nickBtnRow = CreateHorizontalButtonRow(nickBox);
+            Button nickCancelBtn = CreateCartoonButton(nickBtnRow.transform, "CancelButton", "取消", chineseFont, 28, cartoonFrame, SoftNeutralColor, DarkBrownTextColor, 74f);
+            nickCancelBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(180f, 74f);
+            Button nickJoinBtn = CreateCartoonButton(nickBtnRow.transform, "JoinButton", "加入", chineseFont, 30, cartoonFrame, GrassGreenColor, Color.white, 74f);
+            nickJoinBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(240f, 74f);
+            nickDialog.SetActive(false);
+
+            lobbyController.EditorBindReferences(
+                serverScanner,
+                networkClient,
+                lobbyRoot,
+                closeBtn,
+                headerTitle,
+                serverListView,
+                scanStatusText,
+                serverListContainer,
+                refreshBtn,
+                manualCornerBtn,
+                manualDialog,
+                manualIpInput,
+                manualPortInput,
+                manualErrText,
+                manualConfirmBtn,
+                manualCancelBtn,
+                nickDialog,
+                nickTargetServerText,
+                nickInput,
+                nickErrText,
+                nickJoinBtn,
+                nickCancelBtn,
+                roomLobbyView,
+                roomTitleText,
+                roomStatusText,
+                playerListContainer,
+                readyToggleBtn,
+                readyBtnText,
+                startGameBtn,
+                leaveRoomBtn,
+                cartoonFrame,
+                chineseFont);
+        }
+
+        private static void CreateHudToggleChip(
+            Transform parent,
+            string name,
+            string label,
+            Font font,
+            Sprite frameSprite,
+            out Button toggleBtn,
+            out Text stateText)
+        {
+            GameObject chip = new GameObject(name, typeof(RectTransform), typeof(Image));
+            chip.transform.SetParent(parent, false);
+            Image chipBg = chip.GetComponent<Image>();
+            chipBg.sprite = frameSprite;
+            chipBg.type = Image.Type.Sliced;
+            chipBg.pixelsPerUnitMultiplier = 1.4f;
+            chipBg.color = CreamPanelColor;
+
+            HorizontalLayoutGroup h = chip.AddComponent<HorizontalLayoutGroup>();
+            h.padding = new RectOffset(20, 14, 10, 10);
+            h.spacing = 12f;
+            h.childAlignment = TextAnchor.MiddleCenter;
+            h.childControlWidth = false;
+            h.childControlHeight = false;
+
+            Text title = CreateText(chip.transform, "Caption", label, font, 28, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
+            title.GetComponent<RectTransform>().sizeDelta = new Vector2(200f, 52f);
+
+            toggleBtn = CreateCartoonButton(chip.transform, "ToggleBtn", "开启", font, 24, frameSprite, GrassGreenColor, Color.white, 52f);
+            toggleBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(116f, 52f);
+            stateText = toggleBtn.GetComponentInChildren<Text>();
+        }
+
+        private static void CreateCornerSelectorChip(
+            Transform parent,
+            Font font,
+            Sprite frameSprite,
+            out Button prevBtn,
+            out Button nextBtn,
+            out Text cornerLabel)
+        {
+            GameObject chip = new GameObject("HudCornerSelector", typeof(RectTransform), typeof(Image));
+            chip.transform.SetParent(parent, false);
+            Image chipBg = chip.GetComponent<Image>();
+            chipBg.sprite = frameSprite;
+            chipBg.type = Image.Type.Sliced;
+            chipBg.pixelsPerUnitMultiplier = 1.4f;
+            chipBg.color = CreamPanelColor;
+
+            HorizontalLayoutGroup h = chip.AddComponent<HorizontalLayoutGroup>();
+            h.padding = new RectOffset(14, 14, 10, 10);
+            h.spacing = 8f;
+            h.childAlignment = TextAnchor.MiddleCenter;
+            h.childControlWidth = false;
+            h.childControlHeight = false;
+
+            Text caption = CreateText(chip.transform, "Caption", "位置", font, 26, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
+            caption.GetComponent<RectTransform>().sizeDelta = new Vector2(68f, 52f);
+
+            prevBtn = CreateCartoonButton(chip.transform, "PrevCornerBtn", "◀", font, 22, frameSprite, BrightYellowColor, DarkBrownTextColor, 48f);
+            prevBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(54f, 48f);
+
+            cornerLabel = CreateText(chip.transform, "CornerValue", "右上角", font, 26, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
+            cornerLabel.GetComponent<RectTransform>().sizeDelta = new Vector2(110f, 48f);
+
+            nextBtn = CreateCartoonButton(chip.transform, "NextCornerBtn", "▶", font, 22, frameSprite, BrightYellowColor, DarkBrownTextColor, 48f);
+            nextBtn.GetComponent<RectTransform>().sizeDelta = new Vector2(54f, 48f);
+        }
+
+        private static Transform CreateScrollList(Transform parent, string name, Vector2 offsetMin, Vector2 offsetMax)
+        {
+            GameObject scrollObj = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Mask), typeof(ScrollRect));
+            scrollObj.transform.SetParent(parent, false);
+            RectTransform scrollRt = scrollObj.GetComponent<RectTransform>();
+            scrollRt.anchorMin = Vector2.zero;
+            scrollRt.anchorMax = Vector2.one;
+            scrollRt.offsetMin = offsetMin;
+            scrollRt.offsetMax = offsetMax;
+
+            Image maskImg = scrollObj.GetComponent<Image>();
+            maskImg.color = new Color(0.88f, 0.82f, 0.70f, 0.45f);
+            scrollObj.GetComponent<Mask>().showMaskGraphic = true;
+
+            GameObject contentObj = new GameObject("Content", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            contentObj.transform.SetParent(scrollObj.transform, false);
+            RectTransform contentRt = contentObj.GetComponent<RectTransform>();
+            contentRt.anchorMin = new Vector2(0f, 1f);
+            contentRt.anchorMax = new Vector2(1f, 1f);
+            contentRt.pivot = new Vector2(0.5f, 1f);
+            contentRt.sizeDelta = new Vector2(0f, 0f);
+
+            VerticalLayoutGroup v = contentObj.GetComponent<VerticalLayoutGroup>();
+            v.padding = new RectOffset(16, 16, 16, 16);
+            v.spacing = 14f;
+            v.childAlignment = TextAnchor.UpperCenter;
+            v.childControlWidth = true;
+            v.childControlHeight = false;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            ContentSizeFitter csf = contentObj.GetComponent<ContentSizeFitter>();
+            csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            ScrollRect sr = scrollObj.GetComponent<ScrollRect>();
+            sr.content = contentRt;
+            sr.horizontal = false;
+            sr.vertical = true;
+            sr.movementType = ScrollRect.MovementType.Elastic;
+
+            return contentObj.transform;
+        }
+
+        private static GameObject CreateModalBox(
+            Transform parent,
+            string name,
+            string title,
+            Vector2 size,
+            Font font,
+            Sprite frameSprite,
+            out Transform boxTransform)
+        {
+            GameObject overlay = CreateFullStretchObject(parent, name);
+            Image dim = overlay.AddComponent<Image>();
+            dim.color = new Color(0.06f, 0.04f, 0.02f, 0.62f);
+
+            GameObject box = new GameObject("DialogBox", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            box.transform.SetParent(overlay.transform, false);
+            RectTransform boxRt = box.GetComponent<RectTransform>();
+            boxRt.anchorMin = new Vector2(0.5f, 0.5f);
+            boxRt.anchorMax = new Vector2(0.5f, 0.5f);
+            boxRt.pivot = new Vector2(0.5f, 0.5f);
+            boxRt.sizeDelta = size;
+
+            Image boxImg = box.GetComponent<Image>();
+            boxImg.sprite = frameSprite;
+            boxImg.type = Image.Type.Sliced;
+            boxImg.pixelsPerUnitMultiplier = 1.2f;
+            boxImg.color = CreamPanelColor;
+            ConfigureShadow(box.GetComponent<Shadow>(), new Vector2(8f, -8f));
+
+            VerticalLayoutGroup v = box.AddComponent<VerticalLayoutGroup>();
+            v.padding = new RectOffset(48, 48, 36, 32);
+            v.spacing = 18f;
+            v.childAlignment = TextAnchor.UpperCenter;
+            v.childControlWidth = true;
+            v.childControlHeight = false;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            Text titleTxt = CreateText(box.transform, "Title", title, font, 40, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleCenter);
+            titleTxt.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 54f);
+
+            boxTransform = box.transform;
+            return overlay;
+        }
+
+        private static InputField CreateCartoonInputField(
+            Transform parent,
+            string name,
+            string placeholder,
+            Font font,
+            Sprite bgSprite,
+            float height)
+        {
+            GameObject inputObj = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(InputField));
+            inputObj.transform.SetParent(parent, false);
+            inputObj.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, height);
+
+            Image bg = inputObj.GetComponent<Image>();
+            bg.sprite = bgSprite;
+            bg.type = Image.Type.Sliced;
+            bg.pixelsPerUnitMultiplier = 1.6f;
+            bg.color = Color.white;
+
+            Text phText = CreateText(inputObj.transform, "Placeholder", placeholder, font, 28, FontStyle.Italic, new Color(0.6f, 0.56f, 0.50f, 1f), TextAnchor.MiddleLeft);
+            RectTransform phRt = phText.GetComponent<RectTransform>();
+            phRt.anchorMin = Vector2.zero;
+            phRt.anchorMax = Vector2.one;
+            phRt.offsetMin = new Vector2(24f, 6f);
+            phRt.offsetMax = new Vector2(-24f, -6f);
+
+            Text textComp = CreateText(inputObj.transform, "Text", "", font, 30, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
+            textComp.supportRichText = false;
+            RectTransform txtRt = textComp.GetComponent<RectTransform>();
+            txtRt.anchorMin = Vector2.zero;
+            txtRt.anchorMax = Vector2.one;
+            txtRt.offsetMin = new Vector2(24f, 6f);
+            txtRt.offsetMax = new Vector2(-24f, -6f);
+
+            InputField field = inputObj.GetComponent<InputField>();
+            field.textComponent = textComp;
+            field.placeholder = phText;
+            field.targetGraphic = bg;
+            return field;
+        }
+
+        private static GameObject CreateHorizontalButtonRow(Transform parent)
+        {
+            GameObject btnRow = new GameObject("ButtonRow", typeof(RectTransform));
+            btnRow.transform.SetParent(parent, false);
+            btnRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 78f);
+
+            HorizontalLayoutGroup h = btnRow.AddComponent<HorizontalLayoutGroup>();
+            h.spacing = 24f;
+            h.childAlignment = TextAnchor.MiddleCenter;
+            h.childControlWidth = false;
+            h.childControlHeight = false;
+            return btnRow;
+        }
+
+        private static void EnsureNetworkManagers(out LanNetworkClient client, out LanServerScanner scanner)
+        {
+            client = Object.FindAnyObjectByType<LanNetworkClient>();
+            if (client == null)
+            {
+                GameObject netObj = new GameObject("网络管理器");
+                client = netObj.AddComponent<LanNetworkClient>();
+            }
+
+            scanner = Object.FindAnyObjectByType<LanServerScanner>();
+            if (scanner == null)
+            {
+                GameObject scanObj = new GameObject("局域网扫描器");
+                scanner = scanObj.AddComponent<LanServerScanner>();
+            }
         }
 
         private static void ConfigureUISpriteImporters()
@@ -430,17 +1094,8 @@ namespace DontBoomMe.EditorTools
         private static void EnsureEventSystem()
         {
             EventSystem existing = Object.FindAnyObjectByType<EventSystem>();
-            GameObject esObj;
-            if (existing != null)
-            {
-                esObj = existing.gameObject;
-            }
-            else
-            {
-                esObj = new GameObject("EventSystem", typeof(EventSystem));
-            }
+            GameObject esObj = existing != null ? existing.gameObject : new GameObject("EventSystem", typeof(EventSystem));
 
-            // 移除旧输入模块（如存在）
             StandaloneInputModule legacy = esObj.GetComponent<StandaloneInputModule>();
             if (legacy != null)
             {
@@ -458,10 +1113,9 @@ namespace DontBoomMe.EditorTools
             GameSettingsManager existing = Object.FindAnyObjectByType<GameSettingsManager>();
             GameObject sysObj = existing != null ? existing.gameObject : new GameObject("GameSettingsSystem");
 
-            CameraPerspectiveController camCtrl = sysObj.GetComponent<CameraPerspectiveController>();
-            if (camCtrl == null)
+            if (sysObj.GetComponent<CameraPerspectiveController>() == null)
             {
-                camCtrl = sysObj.AddComponent<CameraPerspectiveController>();
+                sysObj.AddComponent<CameraPerspectiveController>();
             }
 
             GameSettingsManager manager = sysObj.GetComponent<GameSettingsManager>();
@@ -583,7 +1237,7 @@ namespace DontBoomMe.EditorTools
         {
             GameObject row = new GameObject(rowName, typeof(RectTransform));
             row.transform.SetParent(parent, false);
-            row.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 84f);
+            row.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 78f);
 
             HorizontalLayoutGroup h = row.AddComponent<HorizontalLayoutGroup>();
             h.spacing = 24f;
@@ -591,16 +1245,13 @@ namespace DontBoomMe.EditorTools
             h.childControlWidth = false;
             h.childControlHeight = false;
 
-            Text caption = CreateText(row.transform, "Caption", labelText, font, 34, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
-            caption.GetComponent<RectTransform>().sizeDelta = new Vector2(360f, 72f);
+            Text caption = CreateText(row.transform, "Caption", labelText, font, 32, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleLeft);
+            caption.GetComponent<RectTransform>().sizeDelta = new Vector2(340f, 68f);
 
-            // Slider 容器
             GameObject sliderObj = new GameObject("Slider", typeof(RectTransform), typeof(Slider));
             sliderObj.transform.SetParent(row.transform, false);
-            RectTransform sliderRt = sliderObj.GetComponent<RectTransform>();
-            sliderRt.sizeDelta = new Vector2(800f, 52f);
+            sliderObj.GetComponent<RectTransform>().sizeDelta = new Vector2(820f, 52f);
 
-            // 背景轨道
             GameObject bgObj = new GameObject("Background", typeof(RectTransform), typeof(Image));
             bgObj.transform.SetParent(sliderObj.transform, false);
             RectTransform bgRt = bgObj.GetComponent<RectTransform>();
@@ -614,7 +1265,6 @@ namespace DontBoomMe.EditorTools
             bgImg.pixelsPerUnitMultiplier = 2.0f;
             bgImg.color = new Color(0.82f, 0.76f, 0.65f, 1f);
 
-            // Fill Area
             GameObject fillArea = new GameObject("Fill Area", typeof(RectTransform));
             fillArea.transform.SetParent(sliderObj.transform, false);
             RectTransform fillAreaRt = fillArea.GetComponent<RectTransform>();
@@ -635,7 +1285,6 @@ namespace DontBoomMe.EditorTools
             fillImg.pixelsPerUnitMultiplier = 2.0f;
             fillImg.color = fillColor;
 
-            // Handle Slide Area
             GameObject handleArea = new GameObject("Handle Slide Area", typeof(RectTransform));
             handleArea.transform.SetParent(sliderObj.transform, false);
             RectTransform handleAreaRt = handleArea.GetComponent<RectTransform>();
@@ -647,7 +1296,6 @@ namespace DontBoomMe.EditorTools
             GameObject handleObj = new GameObject("Handle", typeof(RectTransform), typeof(Image), typeof(Shadow));
             handleObj.transform.SetParent(handleArea.transform, false);
             RectTransform handleRt = handleObj.GetComponent<RectTransform>();
-            // Slider 会将 handleRect 的纵向锚点设为 (0,1)，因此 sizeDelta.y 设为 0 以保持与轨道高度(52px)一致的正圆形
             handleRt.anchorMin = new Vector2(0f, 0f);
             handleRt.anchorMax = new Vector2(0f, 1f);
             handleRt.sizeDelta = new Vector2(52f, 0f);
@@ -663,8 +1311,8 @@ namespace DontBoomMe.EditorTools
             slider.targetGraphic = handleImg;
             slider.direction = Slider.Direction.LeftToRight;
 
-            valueText = CreateText(row.transform, "ValueText", "0.0", font, 34, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleRight);
-            valueText.GetComponent<RectTransform>().sizeDelta = new Vector2(150f, 72f);
+            valueText = CreateText(row.transform, "ValueText", "0.0", font, 32, FontStyle.Bold, DarkBrownTextColor, TextAnchor.MiddleRight);
+            valueText.GetComponent<RectTransform>().sizeDelta = new Vector2(150f, 68f);
         }
 
         private static GameObject CreateDialogOverlay(
@@ -710,16 +1358,7 @@ namespace DontBoomMe.EditorTools
             Text msgTxt = CreateText(box.transform, "Message", message, font, 30, FontStyle.Normal, MutedBrownTextColor, TextAnchor.MiddleCenter);
             msgTxt.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 96f);
 
-            GameObject btnRow = new GameObject("ButtonRow", typeof(RectTransform));
-            btnRow.transform.SetParent(box.transform, false);
-            btnRow.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 84f);
-
-            HorizontalLayoutGroup h = btnRow.AddComponent<HorizontalLayoutGroup>();
-            h.spacing = 22f;
-            h.childAlignment = TextAnchor.MiddleCenter;
-            h.childControlWidth = false;
-            h.childControlHeight = false;
-
+            GameObject btnRow = CreateHorizontalButtonRow(box.transform);
             buttonRowTransform = btnRow.transform;
             return overlay;
         }

@@ -11,6 +11,7 @@ public sealed class RoomPlayer
     public int SeatIndex { get; set; }
     public bool IsReady { get; set; }
     public bool IsAlive { get; set; } = true;
+    public bool IsSpectator { get; set; }
     public bool IsConnected { get; set; } = true;
     public List<CardInstanceDto> Hand { get; } = new();
 }
@@ -122,6 +123,12 @@ public sealed class GameRoom
                     : new List<CardInstanceDto>()
             };
 
+            var totalPlayers = _players.Count;
+            var alivePlayers = State == RoomLifecycleState.Playing
+                ? _players.Count(p => !p.IsSpectator && p.IsAlive)
+                : _players.Count(p => !p.IsSpectator);
+            var spectatorCount = _players.Count(p => p.IsSpectator || (State == RoomLifecycleState.Playing && !p.IsAlive));
+
             return new RoomStateSnapshotDto
             {
                 RoomId = RoomId,
@@ -138,6 +145,9 @@ public sealed class GameRoom
                 TopDiscardCard = _discardPile.Count > 0 ? CloneCard(_discardPile[^1]) : null,
                 PendingAction = pending,
                 WinnerPlayerId = _winnerPlayerId,
+                TotalPlayerCount = totalPlayers,
+                AlivePlayerCount = alivePlayers,
+                SpectatorCount = spectatorCount,
                 Players = _players.Select(p => new PlayerPublicStateDto
                 {
                     PlayerId = p.PlayerId,
@@ -145,6 +155,7 @@ public sealed class GameRoom
                     SeatIndex = p.SeatIndex,
                     IsReady = p.IsReady,
                     IsAlive = p.IsAlive,
+                    IsSpectator = p.IsSpectator || (State == RoomLifecycleState.Playing && !p.IsAlive),
                     IsConnected = p.IsConnected,
                     HandCount = p.Hand.Count
                 }).ToList(),
@@ -169,10 +180,22 @@ public sealed class GameRoom
 
             if (State == RoomLifecycleState.Playing)
             {
-                return Fail("ROOM_ALREADY_STARTED", "对局已开始，无法加入该房间");
+                var spectator = new RoomPlayer
+                {
+                    PlayerId = playerId,
+                    Nickname = nickname,
+                    SeatIndex = _players.Count,
+                    IsReady = false,
+                    IsAlive = false,
+                    IsSpectator = true,
+                    IsConnected = true
+                };
+                _players.Add(spectator);
+                _logHub.Info($"Room:{RoomId}", $"{nickname} 以观战身份加入进行中的房间（当前总人数 {_players.Count}）");
+                return new RoomActionResult(true);
             }
 
-            if (_players.Count >= MaxPlayers)
+            if (_players.Count(p => !p.IsSpectator) >= MaxPlayers)
             {
                 return Fail("ROOM_FULL", "房间人数已满");
             }
@@ -184,6 +207,7 @@ public sealed class GameRoom
                 SeatIndex = _players.Count,
                 IsReady = _players.Count == 0,
                 IsAlive = true,
+                IsSpectator = false,
                 IsConnected = true
             };
             _players.Add(player);
@@ -222,7 +246,7 @@ public sealed class GameRoom
                 return new RoomActionResult(true);
             }
 
-            if (State == RoomLifecycleState.Playing)
+            if (State == RoomLifecycleState.Playing && !player.IsSpectator && player.IsAlive)
             {
                 player.IsAlive = false;
                 player.IsConnected = false;
@@ -344,16 +368,28 @@ public sealed class GameRoom
             ShuffleListUnsafe(defuses);
             ShuffleListUnsafe(normalCards);
 
-            // 开局每人保底 1 张拆除
+            // 开局每人保底 1 张拆除（最多 MaxPlayers 名正式玩家，超出名额继续观战）
+            var activeCount = 0;
             foreach (var player in _players)
             {
                 player.Hand.Clear();
-                player.IsAlive = true;
-                player.IsReady = true;
-
-                if (defuses.Count > 0)
+                if (activeCount < MaxPlayers)
                 {
-                    player.Hand.Add(PopLast(defuses));
+                    player.IsSpectator = false;
+                    player.IsAlive = true;
+                    player.IsReady = true;
+                    activeCount++;
+
+                    if (defuses.Count > 0)
+                    {
+                        player.Hand.Add(PopLast(defuses));
+                    }
+                }
+                else
+                {
+                    player.IsSpectator = true;
+                    player.IsAlive = false;
+                    player.IsReady = false;
                 }
             }
 
@@ -363,7 +399,7 @@ public sealed class GameRoom
 
             // 补足初始手牌数（默认每人 5 张）
             var targetHandSize = Math.Max(1, config.InitialHandSize);
-            foreach (var player in _players)
+            foreach (var player in _players.Where(p => !p.IsSpectator))
             {
                 while (player.Hand.Count < targetHandSize && normalCards.Count > 0)
                 {
@@ -377,7 +413,12 @@ public sealed class GameRoom
             ShuffleListUnsafe(_deck);
 
             State = RoomLifecycleState.Playing;
-            _currentTurnSeatIndex = _rng.Next(_players.Count);
+            var activeIndices = _players
+                .Select((p, idx) => (p, idx))
+                .Where(x => !x.p.IsSpectator && x.p.IsAlive)
+                .Select(x => x.idx)
+                .ToList();
+            _currentTurnSeatIndex = activeIndices.Count > 0 ? activeIndices[_rng.Next(activeIndices.Count)] : 0;
             _turnsRemaining = 1;
             ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
 

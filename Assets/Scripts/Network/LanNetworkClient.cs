@@ -33,13 +33,18 @@ namespace DontBoomMe.Network
         private CancellationTokenSource _cts;
         private long _seq;
         private float _nextHeartbeatTime;
+        private long _lastPingSentUtcMs;
         private string _lastConnectedIp = string.Empty;
         private int _lastConnectedPort;
         private bool _manualDisconnect;
 
         public bool IsConnected => _socket != null && _socket.State == WebSocketState.Open;
         public string PlayerId { get; private set; } = string.Empty;
+        public string CurrentNickname => playerNickname;
         public string ReconnectToken { get; private set; } = string.Empty;
+        public int LastPingMs { get; private set; } = -1;
+        public string ConnectedIp => _lastConnectedIp;
+        public int ConnectedPort => _lastConnectedPort;
         public RoomStatePayloadDto LatestRoomState { get; private set; }
 
         public event Action OnConnected;
@@ -75,6 +80,7 @@ namespace DontBoomMe.Network
             if (IsConnected && Time.realtimeSinceStartup >= _nextHeartbeatTime)
             {
                 _nextHeartbeatTime = Time.realtimeSinceStartup + Mathf.Max(1f, HeartbeatInterval);
+                _lastPingSentUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 _ = SendPacketAsync("c2s_ping", new EmptyPayloadDto());
             }
         }
@@ -109,12 +115,41 @@ namespace DontBoomMe.Network
         public void Disconnect()
         {
             _manualDisconnect = true;
+            LastPingMs = -1;
+            LatestRoomState = null;
+            PlayerId = string.Empty;
             CleanupSocket();
+        }
+
+        /// <summary>
+        /// 已建立连接但未完成握手（例如昵称重名被拒）时，直接用新昵称重新发送 c2s_hello。
+        /// </summary>
+        public void SendHello(string nickname)
+        {
+            if (!string.IsNullOrWhiteSpace(nickname))
+            {
+                playerNickname = nickname.Trim();
+            }
+
+            _ = SendPacketAsync("c2s_hello", new HelloRequestDto
+            {
+                nickname = playerNickname,
+                reconnectToken = ReconnectToken
+            });
+        }
+
+        public void ClearReconnectToken()
+        {
+            ReconnectToken = string.Empty;
+            PlayerId = string.Empty;
+            LatestRoomState = null;
         }
 
         // ======================== 大厅与房间指令 ========================
 
         public void RequestRoomList() => _ = SendPacketAsync("c2s_list_rooms", new EmptyPayloadDto());
+
+        public void QuickJoinRoom() => _ = SendPacketAsync("c2s_quick_join", new EmptyPayloadDto());
 
         public void CreateRoom(string roomName) => _ = SendPacketAsync("c2s_create_room", new CreateRoomRequestDto
         {
@@ -258,6 +293,16 @@ namespace DontBoomMe.Network
 
             switch (header.type)
             {
+                case "s2c_pong":
+                {
+                    if (_lastPingSentUtcMs > 0)
+                    {
+                        var rtt = (int)Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _lastPingSentUtcMs, 1, 9999);
+                        LastPingMs = rtt;
+                    }
+                    break;
+                }
+
                 case "s2c_welcome":
                 {
                     var pkt = JsonUtility.FromJson<PacketWrapper<WelcomePayloadDto>>(rawJson);

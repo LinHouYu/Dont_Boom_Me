@@ -17,6 +17,7 @@ namespace DontBoomMe.UI
         [SerializeField] private CardInputHandler cardInputHandler;
         [SerializeField] private CardDealFlow cardDealFlow;
         [SerializeField] private SettingsPanelController settingsPanel;
+        [SerializeField] private LanLobbyController onlineLobby;
 
         [Header("UI 控件引用")]
         [UnityEngine.Serialization.FormerlySerializedAs("topRightSettingsButton")]
@@ -26,9 +27,10 @@ namespace DontBoomMe.UI
         [SerializeField] private Button backdropDismissButton;
         [SerializeField] private RectTransform menuPanelRect;
 
-        [Header("左侧 4 个主菜单按钮")]
+        [Header("左侧主菜单按钮")]
         [SerializeField] private Button resumeButton;
         [SerializeField] private Button restartButton;
+        [SerializeField] private Button onlineLobbyButton;
         [SerializeField] private Button openSettingsButton;
         [SerializeField] private Button quitButton;
 
@@ -65,6 +67,11 @@ namespace DontBoomMe.UI
                 settingsPanel = FindAnyObjectByType<SettingsPanelController>(FindObjectsInactive.Include);
             }
 
+            if (onlineLobby == null)
+            {
+                onlineLobby = FindAnyObjectByType<LanLobbyController>(FindObjectsInactive.Include);
+            }
+
             BindButtons();
             InitializeClosedState();
         }
@@ -85,6 +92,11 @@ namespace DontBoomMe.UI
             }
 
             if (settingsPanel != null && (settingsPanel.IsOpen || settingsPanel.IsPreviewing))
+            {
+                return;
+            }
+
+            if (onlineLobby != null && onlineLobby.IsOpen)
             {
                 return;
             }
@@ -161,6 +173,21 @@ namespace DontBoomMe.UI
             });
         }
 
+        private void HandleOpenOnlineLobbyClicked()
+        {
+            if (onlineLobby == null)
+            {
+                return;
+            }
+
+            if (menuOverlayRoot != null)
+            {
+                menuOverlayRoot.SetActive(false);
+            }
+
+            onlineLobby.OpenLobby(this);
+        }
+
         private void HandleOpenSettingsClicked()
         {
             if (settingsPanel == null)
@@ -168,7 +195,43 @@ namespace DontBoomMe.UI
                 return;
             }
 
+            if (menuOverlayRoot != null)
+            {
+                menuOverlayRoot.SetActive(false);
+            }
+
             settingsPanel.OpenPanel(this);
+        }
+
+        /// <summary>
+        /// 设置面板关闭后恢复暂停菜单显示。
+        /// </summary>
+        public void OnSettingsPanelClosed()
+        {
+            if (isMenuOpen && menuOverlayRoot != null)
+            {
+                menuOverlayRoot.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// 联机大厅关闭后返回暂停菜单或牌桌。
+        /// </summary>
+        public void OnOnlineLobbyClosed()
+        {
+            if (isMenuOpen && menuOverlayRoot != null)
+            {
+                menuOverlayRoot.SetActive(true);
+            }
+            else
+            {
+                if (topLeftSettingsButton != null)
+                {
+                    topLeftSettingsButton.gameObject.SetActive(true);
+                }
+
+                cardInputHandler?.SetInputBlocked(false);
+            }
         }
 
         private void HandleQuitClicked()
@@ -304,6 +367,11 @@ namespace DontBoomMe.UI
                 restartButton.onClick.AddListener(HandleRestartClicked);
             }
 
+            if (onlineLobbyButton != null)
+            {
+                onlineLobbyButton.onClick.AddListener(HandleOpenOnlineLobbyClicked);
+            }
+
             if (openSettingsButton != null)
             {
                 openSettingsButton.onClick.AddListener(HandleOpenSettingsClicked);
@@ -337,6 +405,11 @@ namespace DontBoomMe.UI
                 restartButton.onClick.RemoveListener(HandleRestartClicked);
             }
 
+            if (onlineLobbyButton != null)
+            {
+                onlineLobbyButton.onClick.RemoveListener(HandleOpenOnlineLobbyClicked);
+            }
+
             if (openSettingsButton != null)
             {
                 openSettingsButton.onClick.RemoveListener(HandleOpenSettingsClicked);
@@ -364,6 +437,7 @@ namespace DontBoomMe.UI
             CardInputHandler input,
             CardDealFlow dealFlow,
             SettingsPanelController settings,
+            LanLobbyController lobby,
             Button topLeftBtn,
             GameObject overlayRoot,
             CanvasGroup backdropGroup,
@@ -371,12 +445,14 @@ namespace DontBoomMe.UI
             RectTransform panelRect,
             Button resumeBtn,
             Button restartBtn,
+            Button onlineLobbyBtn,
             Button settingsBtn,
             Button quitBtn)
         {
             cardInputHandler = input;
             cardDealFlow = dealFlow;
             settingsPanel = settings;
+            onlineLobby = lobby;
             topLeftSettingsButton = topLeftBtn;
             menuOverlayRoot = overlayRoot;
             backdropCanvasGroup = backdropGroup;
@@ -384,6 +460,7 @@ namespace DontBoomMe.UI
             menuPanelRect = panelRect;
             resumeButton = resumeBtn;
             restartButton = restartBtn;
+            onlineLobbyButton = onlineLobbyBtn;
             openSettingsButton = settingsBtn;
             quitButton = quitBtn;
         }

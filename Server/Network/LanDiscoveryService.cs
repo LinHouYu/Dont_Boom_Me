@@ -120,6 +120,7 @@ public sealed class LanDiscoveryService : BackgroundService
     private byte[] BuildDiscoveryPayloadBytes()
     {
         var cfg = _configService.Current;
+        var primaryRoom = _roomManager.GetRoomSummaries().FirstOrDefault();
         var res = new LanDiscoveryResponse
         {
             Magic = "DBM_DISCOVER_RES",
@@ -130,7 +131,10 @@ public sealed class LanDiscoveryService : BackgroundService
             OnlinePlayers = _roomManager.OnlinePlayerCount,
             MaxPlayers = cfg.MaxPlayers,
             ActiveRooms = _roomManager.ActiveRoomCount,
-            MaxRooms = cfg.MaxRooms
+            MaxRooms = cfg.MaxRooms,
+            PrimaryRoomName = primaryRoom?.RoomName ?? cfg.ServerName,
+            PrimaryRoomPlayers = primaryRoom?.PlayerCount ?? _roomManager.OnlinePlayerCount,
+            PrimaryRoomMaxPlayers = primaryRoom?.MaxPlayers ?? cfg.MaxPlayersPerRoom
         };
 
         var json = JsonSerializer.Serialize(res, ProtocolJson.Options);

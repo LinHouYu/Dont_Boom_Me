@@ -4,18 +4,27 @@ using UnityEngine;
 namespace DontBoomMe.Settings
 {
     /// <summary>
-    /// 摄像机视角模式枚举。
+    /// 设置面板分页枚举（第一页：视角设置；第二页：UI 设置）。
     /// </summary>
-    public enum CameraPerspectiveMode
+    public enum SettingsPageType
     {
-        /// <summary>第一人称牌桌视角（默认）。</summary>
-        FirstPerson = 0,
-        /// <summary>纯垂直正俯视视角。</summary>
-        TopDown = 1
+        Perspective = 0,
+        UiDisplay = 1
     }
 
     /// <summary>
-    /// 单一视角模式下的摄像机可调参数（FOV、高度、X 轴俯仰角）。
+    /// 游戏内信息 HUD 停靠角落位置。
+    /// </summary>
+    public enum HudCornerAnchor
+    {
+        TopRight = 0,
+        TopLeft = 1,
+        BottomLeft = 2,
+        BottomRight = 3
+    }
+
+    /// <summary>
+    /// 第一人称视角下的摄像机可调参数（FOV、高度、X 轴俯仰角）。
     /// </summary>
     [Serializable]
     public sealed class CameraModeSettings
@@ -59,39 +68,103 @@ namespace DontBoomMe.Settings
     }
 
     /// <summary>
+    /// 游戏内 HUD 显示设置（FPS / PING / 玩家人数 / 幸存玩家 / 观战玩家 + 缩放 / 透明度 / 角落位置）。
+    /// </summary>
+    [Serializable]
+    public sealed class HudDisplaySettings
+    {
+        [Tooltip("是否显示实时帧率 FPS")]
+        public bool showFps = true;
+
+        [Tooltip("是否显示网络延迟 PING")]
+        public bool showPing = true;
+
+        [Tooltip("是否显示当前房间总玩家人数")]
+        public bool showTotalPlayers = true;
+
+        [Tooltip("是否显示当前对局幸存玩家数")]
+        public bool showAlivePlayers = true;
+
+        [Tooltip("是否显示当前观战玩家数")]
+        public bool showSpectators = true;
+
+        [Tooltip("HUD 整体缩放比例")]
+        [Range(0.7f, 1.45f)]
+        public float hudScale = 1.0f;
+
+        [Tooltip("HUD 背景与文字透明度")]
+        [Range(0.35f, 1.0f)]
+        public float hudOpacity = 0.94f;
+
+        [Tooltip("HUD 停靠的屏幕角落位置")]
+        public HudCornerAnchor cornerAnchor = HudCornerAnchor.TopRight;
+
+        public HudDisplaySettings Clone()
+        {
+            return new HudDisplaySettings
+            {
+                showFps = showFps,
+                showPing = showPing,
+                showTotalPlayers = showTotalPlayers,
+                showAlivePlayers = showAlivePlayers,
+                showSpectators = showSpectators,
+                hudScale = hudScale,
+                hudOpacity = hudOpacity,
+                cornerAnchor = cornerAnchor
+            };
+        }
+
+        public bool ApproximatelyEquals(HudDisplaySettings other, float epsilon = 0.01f)
+        {
+            if (other == null)
+            {
+                return false;
+            }
+
+            return showFps == other.showFps
+                && showPing == other.showPing
+                && showTotalPlayers == other.showTotalPlayers
+                && showAlivePlayers == other.showAlivePlayers
+                && showSpectators == other.showSpectators
+                && cornerAnchor == other.cornerAnchor
+                && Mathf.Abs(hudScale - other.hudScale) <= epsilon
+                && Mathf.Abs(hudOpacity - other.hudOpacity) <= epsilon;
+        }
+
+        public static HudDisplaySettings CreateDefault()
+        {
+            return new HudDisplaySettings
+            {
+                showFps = true,
+                showPing = true,
+                showTotalPlayers = true,
+                showAlivePlayers = true,
+                showSpectators = true,
+                hudScale = 1.0f,
+                hudOpacity = 0.94f,
+                cornerAnchor = HudCornerAnchor.TopRight
+            };
+        }
+    }
+
+    /// <summary>
     /// 本地持久化游戏设置数据结构（序列化为 JSON 写入本地配置文件）。
     /// </summary>
     [Serializable]
     public sealed class GameSettingsData
     {
-        [Tooltip("当前选中的摄像机视角模式")]
-        public CameraPerspectiveMode perspectiveMode = CameraPerspectiveMode.FirstPerson;
-
         [Tooltip("第一人称视角参数")]
         public CameraModeSettings firstPerson = new CameraModeSettings(42f, 5.15f, 29f);
 
-        [Tooltip("俯视视角参数（纯垂直正俯视）")]
-        public CameraModeSettings topDown = new CameraModeSettings(46f, 11.2f, 88f);
-
-        public CameraModeSettings GetModeSettings(CameraPerspectiveMode mode)
-        {
-            if (mode == CameraPerspectiveMode.TopDown)
-            {
-                topDown ??= new CameraModeSettings(46f, 11.2f, 88f);
-                return topDown;
-            }
-
-            firstPerson ??= new CameraModeSettings(42f, 5.15f, 29f);
-            return firstPerson;
-        }
+        [Tooltip("游戏内 HUD 显示与布局参数")]
+        public HudDisplaySettings hud = HudDisplaySettings.CreateDefault();
 
         public GameSettingsData Clone()
         {
             return new GameSettingsData
             {
-                perspectiveMode = perspectiveMode,
                 firstPerson = firstPerson != null ? firstPerson.Clone() : new CameraModeSettings(42f, 5.15f, 29f),
-                topDown = topDown != null ? topDown.Clone() : new CameraModeSettings(46f, 11.2f, 88f)
+                hud = hud != null ? hud.Clone() : HudDisplaySettings.CreateDefault()
             };
         }
 
@@ -102,18 +175,16 @@ namespace DontBoomMe.Settings
                 return false;
             }
 
-            return perspectiveMode == other.perspectiveMode
-                && firstPerson != null && firstPerson.ApproximatelyEquals(other.firstPerson, epsilon)
-                && topDown != null && topDown.ApproximatelyEquals(other.topDown, epsilon);
+            return firstPerson != null && firstPerson.ApproximatelyEquals(other.firstPerson, epsilon)
+                && hud != null && hud.ApproximatelyEquals(other.hud, epsilon);
         }
 
         public static GameSettingsData CreateDefault()
         {
             return new GameSettingsData
             {
-                perspectiveMode = CameraPerspectiveMode.FirstPerson,
                 firstPerson = new CameraModeSettings(42f, 5.15f, 29f),
-                topDown = new CameraModeSettings(46f, 11.2f, 88f)
+                hud = HudDisplaySettings.CreateDefault()
             };
         }
     }

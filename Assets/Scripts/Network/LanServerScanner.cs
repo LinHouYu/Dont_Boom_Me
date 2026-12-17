@@ -169,6 +169,15 @@ namespace DontBoomMe.Network
                     maxPlayers = item.Response.maxPlayers,
                     activeRooms = item.Response.activeRooms,
                     maxRooms = item.Response.maxRooms,
+                    primaryRoomName = string.IsNullOrWhiteSpace(item.Response.primaryRoomName)
+                        ? item.Response.serverName
+                        : item.Response.primaryRoomName,
+                    primaryRoomPlayers = item.Response.primaryRoomMaxPlayers > 0
+                        ? item.Response.primaryRoomPlayers
+                        : item.Response.onlinePlayers,
+                    primaryRoomMaxPlayers = item.Response.primaryRoomMaxPlayers > 0
+                        ? item.Response.primaryRoomMaxPlayers
+                        : Mathf.Max(5, item.Response.maxPlayers),
                     lastSeenRealtime = now
                 };
                 changed = true;

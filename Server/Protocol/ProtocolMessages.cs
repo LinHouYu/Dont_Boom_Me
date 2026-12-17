@@ -115,6 +115,7 @@ public sealed class PlayerPublicStateDto
     public int SeatIndex { get; set; }
     public bool IsReady { get; set; }
     public bool IsAlive { get; set; }
+    public bool IsSpectator { get; set; }
     public bool IsConnected { get; set; }
     public int HandCount { get; set; }
 }
@@ -135,6 +136,9 @@ public sealed class RoomStateSnapshotDto
     public CardInstanceDto? TopDiscardCard { get; set; }
     public PendingActionDto PendingAction { get; set; } = new();
     public string WinnerPlayerId { get; set; } = string.Empty;
+    public int TotalPlayerCount { get; set; }
+    public int AlivePlayerCount { get; set; }
+    public int SpectatorCount { get; set; }
     public List<PlayerPublicStateDto> Players { get; set; } = new();
     public List<CardInstanceDto> MyHand { get; set; } = new();
 }
@@ -210,4 +214,7 @@ public sealed class LanDiscoveryResponse
     public int MaxPlayers { get; set; }
     public int ActiveRooms { get; set; }
     public int MaxRooms { get; set; }
+    public string PrimaryRoomName { get; set; } = string.Empty;
+    public int PrimaryRoomPlayers { get; set; }
+    public int PrimaryRoomMaxPlayers { get; set; }
 }

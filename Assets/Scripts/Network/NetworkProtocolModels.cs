@@ -42,6 +42,9 @@ namespace DontBoomMe.Network
         public int maxPlayers;
         public int activeRooms;
         public int maxRooms;
+        public string primaryRoomName;
+        public int primaryRoomPlayers;
+        public int primaryRoomMaxPlayers;
     }
 
     [Serializable]
@@ -54,6 +57,9 @@ namespace DontBoomMe.Network
         public int maxPlayers;
         public int activeRooms;
         public int maxRooms;
+        public string primaryRoomName;
+        public int primaryRoomPlayers;
+        public int primaryRoomMaxPlayers;
         public float lastSeenRealtime;
     }
 
@@ -179,6 +185,7 @@ namespace DontBoomMe.Network
         public int seatIndex;
         public bool isReady;
         public bool isAlive;
+        public bool isSpectator;
         public bool isConnected;
         public int handCount;
     }
@@ -200,6 +207,9 @@ namespace DontBoomMe.Network
         public CardInstanceNetDto topDiscardCard;
         public PendingActionNetDto pendingAction;
         public string winnerPlayerId;
+        public int totalPlayerCount;
+        public int alivePlayerCount;
+        public int spectatorCount;
         public List<PlayerPublicNetDto> players = new();
         public List<CardInstanceNetDto> myHand = new();
     }

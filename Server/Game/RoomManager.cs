@@ -122,6 +122,10 @@ public sealed class RoomManager
                 await HandleJoinRoomAsync(player, session, envelope);
                 break;
 
+            case "c2s_quick_join":
+                await HandleQuickJoinAsync(player, session, envelope);
+                break;
+
             case "c2s_leave_room":
                 await LeaveCurrentRoomAsync(player, isKick: false);
                 await session.SendAsync("s2c_room_list", new { rooms = GetRoomSummaries() }, envelope.Seq);
@@ -258,6 +262,12 @@ public sealed class RoomManager
             _playerIdByToken.TryGetValue(payload.ReconnectToken, out var existingId) &&
             _playersById.TryGetValue(existingId, out var existing))
         {
+            if (IsNicknameTakenByAnotherOnlinePlayer(nickname, existing.PlayerId))
+            {
+                await SendErrorAsync(session, "NICKNAME_TAKEN", "名字已被占用，请换一个", envelope.Seq);
+                return;
+            }
+
             player = existing;
             if (player.Session is not null && player.Session.ConnectionId != session.ConnectionId)
             {
@@ -273,6 +283,12 @@ public sealed class RoomManager
             if (OnlinePlayerCount >= cfg.MaxPlayers)
             {
                 await SendErrorAsync(session, "SERVER_FULL", "服务器在线人数已达上限", envelope.Seq);
+                return;
+            }
+
+            if (IsNicknameTakenByAnotherOnlinePlayer(nickname, excludePlayerId: null))
+            {
+                await SendErrorAsync(session, "NICKNAME_TAKEN", "名字已被占用，请换一个", envelope.Seq);
                 return;
             }
 
@@ -355,6 +371,62 @@ public sealed class RoomManager
 
         player.RoomId = room.RoomId;
         await BroadcastRoomStateAsync(room);
+    }
+
+    private bool IsNicknameTakenByAnotherOnlinePlayer(string nickname, string? excludePlayerId)
+    {
+        return _playersById.Values.Any(p =>
+            p.PlayerId != excludePlayerId &&
+            p.Session is { IsOpen: true } &&
+            string.Equals(p.Nickname, nickname, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task HandleQuickJoinAsync(PlayerRecord player, WebSocketSession session, PacketEnvelope envelope)
+    {
+        var cfg = _configService.Current;
+
+        // 若玩家已在房间内，直接下发当前房间快照
+        if (!string.IsNullOrEmpty(player.RoomId) && _rooms.TryGetValue(player.RoomId, out var existingRoom))
+        {
+            existingRoom.SetPlayerConnectionState(player.PlayerId, true);
+            await BroadcastRoomStateAsync(existingRoom);
+            return;
+        }
+
+        // 1) 优先找等待中且未满的房间
+        var targetRoom = _rooms.Values
+            .OrderBy(r => r.RoomId)
+            .FirstOrDefault(r => r.State != RoomLifecycleState.Playing && r.PlayerCount < r.MaxPlayers);
+
+        // 2) 若无等待房间，则找进行中的房间以观战身份加入
+        targetRoom ??= _rooms.Values
+            .OrderBy(r => r.RoomId)
+            .FirstOrDefault(r => r.State == RoomLifecycleState.Playing);
+
+        // 3) 若还没有任何房间，则自动创建默认房间
+        if (targetRoom is null)
+        {
+            if (_rooms.Count >= cfg.MaxRooms)
+            {
+                await SendErrorAsync(session, "ROOM_LIMIT_REACHED", "服务器房间数已达上限", envelope.Seq);
+                return;
+            }
+
+            var roomId = $"R{Interlocked.Increment(ref _roomSeq)}";
+            var roomName = string.IsNullOrWhiteSpace(cfg.ServerName) ? $"{player.Nickname}的房间" : cfg.ServerName;
+            targetRoom = new GameRoom(roomId, roomName, cfg.MaxPlayersPerRoom, _logHub);
+            _rooms[roomId] = targetRoom;
+        }
+
+        var result = targetRoom.TryAddPlayer(player.PlayerId, player.Nickname);
+        if (!result.Success)
+        {
+            await SendErrorAsync(session, result.ErrorCode ?? "JOIN_FAILED", result.ErrorMessage ?? "加入房间失败", envelope.Seq);
+            return;
+        }
+
+        player.RoomId = targetRoom.RoomId;
+        await BroadcastRoomStateAsync(targetRoom);
     }
 
     private async Task HandleSetReadyAsync(PlayerRecord player, WebSocketSession session, PacketEnvelope envelope)
