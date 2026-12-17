@@ -6,22 +6,22 @@ namespace DontBoomMe.UI
     [Serializable]
     public struct FuseFireStateParams
     {
-        [Tooltip("粒子发射器横向宽度（UI 像素单位，蓝火应比红火宽 25%~40%）")]
+        [Tooltip("火焰发射口截面宽度/上下粗细（UI 像素单位，蓝火应比红火更粗 25%~55%）")]
         public float emitterWidth;
 
-        [Tooltip("粒子发射器纵向厚度（UI 像素单位）")]
+        [Tooltip("火焰沿喷射方向的发射口厚度（UI 像素单位）")]
         public float emitterHeight;
 
         [Tooltip("每秒发射粒子数量（Rate over Time）")]
         public float emissionRate;
 
-        [Tooltip("向上喷射最小初速度（UI 像素/秒）")]
+        [Tooltip("水平向右喷射最小初速度（UI 像素/秒）")]
         public float startSpeedMin;
 
-        [Tooltip("向上喷射最大初速度（UI 像素/秒）")]
+        [Tooltip("水平向右喷射最大初速度（UI 像素/秒）")]
         public float startSpeedMax;
 
-        [Tooltip("粒子最小生命周期（秒，蓝火应更短以压低高度）")]
+        [Tooltip("粒子最小生命周期（秒，蓝火应更短以压短尾焰长度）")]
         public float lifetimeMin;
 
         [Tooltip("粒子最大生命周期（秒）")]

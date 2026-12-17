@@ -485,9 +485,9 @@ namespace DontBoomMe.EditorTools
         {
             GameObject obj = new GameObject("像素火焰粒子", typeof(ParticleSystem));
             obj.transform.SetParent(parent, false);
-            obj.transform.localPosition = new Vector3(0f, 2f, -4f);
-            // 旋转 -90° 使 Box 发射器默认 +Z 喷射方向朝向 UI 正上方 (+Y)
-            obj.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+            obj.transform.localPosition = new Vector3(4f, 0f, -4f);
+            // 旋转 (0, 90, 0) 使 Box 发射器默认 +Z 喷射方向在 Game 视角中朝向 UI 正右方 (+X)
+            obj.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
             obj.transform.localScale = Vector3.one;
 
             ParticleSystem ps = obj.GetComponent<ParticleSystem>();
@@ -513,7 +513,8 @@ namespace DontBoomMe.EditorTools
             var shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Box;
-            shape.scale = new Vector3(red.emitterWidth, red.emitterHeight, 1f);
+            // 在 (0, 90, 0) 朝向下：本地 X 为屏幕纵深、Y 为火焰上下粗细、Z 为沿麻绳喷射口厚度
+            shape.scale = new Vector3(1f, red.emitterWidth, red.emitterHeight);
 
             var col = ps.colorOverLifetime;
             col.enabled = true;
@@ -531,9 +532,9 @@ namespace DontBoomMe.EditorTools
             var noise = ps.noise;
             noise.enabled = true;
             noise.separateAxes = true;
-            noise.strengthX = red.noiseStrength;
-            noise.strengthY = 0f;
-            noise.strengthZ = red.noiseStrength * 0.32f;
+            noise.strengthX = 0f;
+            noise.strengthY = red.noiseStrength;
+            noise.strengthZ = red.noiseStrength * 0.35f;
             noise.frequency = red.noiseFrequency;
             noise.scrollSpeed = red.noiseScrollSpeed;
             noise.quality = ParticleSystemNoiseQuality.Low; // 移动端省性能

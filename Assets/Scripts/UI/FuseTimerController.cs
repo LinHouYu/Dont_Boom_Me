@@ -579,14 +579,19 @@ namespace DontBoomMe.UI
             emission.rateOverTime = Mathf.Lerp(red.emissionRate, blue.emissionRate, k);
 
             var shape = pixelFireParticles.shape;
+            // 像素火焰粒子朝向为 (0, 90, 0) 水平向右喷射：X 为纵深、Y 为火焰上下粗细、Z 为沿麻绳厚度
             shape.scale = new Vector3(
+                1f,
                 Mathf.Lerp(red.emitterWidth, blue.emitterWidth, k),
-                Mathf.Lerp(red.emitterHeight, blue.emitterHeight, k),
-                1f);
+                Mathf.Lerp(red.emitterHeight, blue.emitterHeight, k));
 
             var noise = pixelFireParticles.noise;
             noise.enabled = true;
-            noise.strength = Mathf.Lerp(red.noiseStrength, blue.noiseStrength, k);
+            noise.separateAxes = true;
+            float noiseStrength = Mathf.Lerp(red.noiseStrength, blue.noiseStrength, k);
+            noise.strengthX = 0f;
+            noise.strengthY = noiseStrength;
+            noise.strengthZ = noiseStrength * 0.35f;
             noise.frequency = Mathf.Lerp(red.noiseFrequency, blue.noiseFrequency, k);
             noise.scrollSpeed = Mathf.Lerp(red.noiseScrollSpeed, blue.noiseScrollSpeed, k);
 
