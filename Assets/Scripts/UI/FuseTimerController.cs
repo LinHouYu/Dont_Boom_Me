@@ -128,7 +128,7 @@ namespace DontBoomMe.UI
                 _wasPreviewMode = false;
             }
 
-            if (!_isRunning || timerRoot == null || !timerRoot.activeSelf)
+            if (!_isRunning || !IsTimerVisualVisible())
             {
                 return;
             }
@@ -159,10 +159,11 @@ namespace DontBoomMe.UI
             _isLocalPlayerTurn = true;
             _currentActorName = "自检模式";
 
-            if (timerRoot != null && !timerRoot.activeSelf)
+            if (timerRoot != null && timerRoot != gameObject && !timerRoot.activeSelf)
             {
                 timerRoot.SetActive(true);
             }
+            SetVisualChildrenActive(true);
 
             if (turnPromptText != null && !string.IsNullOrEmpty(promptLabel))
             {
@@ -321,10 +322,11 @@ namespace DontBoomMe.UI
             _currentActorName = string.IsNullOrWhiteSpace(payload.currentPlayerName) ? "玩家" : payload.currentPlayerName.Trim();
             _isRunning = true;
 
-            if (timerRoot != null && !timerRoot.activeSelf)
+            if (timerRoot != null && timerRoot != gameObject && !timerRoot.activeSelf)
             {
                 timerRoot.SetActive(true);
             }
+            SetVisualChildrenActive(true);
 
             UpdatePromptLabel(payload.turnsRemaining);
             UpdateVisuals(1f);
@@ -364,10 +366,11 @@ namespace DontBoomMe.UI
             _currentActorName = "阿喵";
             _isRunning = true;
 
-            if (timerRoot != null)
+            if (timerRoot != null && timerRoot != gameObject)
             {
                 timerRoot.SetActive(true);
             }
+            SetVisualChildrenActive(true);
 
             UpdatePromptLabel(1);
             UpdateVisuals(1f);
@@ -377,9 +380,36 @@ namespace DontBoomMe.UI
         {
             _isRunning = false;
             StopAllParticles();
-            if (timerRoot != null)
+            if (timerRoot != null && timerRoot != gameObject)
             {
                 timerRoot.SetActive(false);
+            }
+            else
+            {
+                SetVisualChildrenActive(false);
+            }
+        }
+
+        private bool IsTimerVisualVisible()
+        {
+            if (timerRoot != null && timerRoot != gameObject)
+            {
+                return timerRoot.activeSelf;
+            }
+
+            return ropeContainerRect != null && ropeContainerRect.gameObject.activeSelf;
+        }
+
+        private void SetVisualChildrenActive(bool active)
+        {
+            int childCount = transform.childCount;
+            for (int i = 0; i < childCount; i++)
+            {
+                GameObject child = transform.GetChild(i).gameObject;
+                if (child.activeSelf != active)
+                {
+                    child.SetActive(active);
+                }
             }
         }
 
