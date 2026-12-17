@@ -46,12 +46,16 @@ namespace DontBoomMe.Network
         public string ConnectedIp => _lastConnectedIp;
         public int ConnectedPort => _lastConnectedPort;
         public RoomStatePayloadDto LatestRoomState { get; private set; }
+        public RoomPlayersSyncPayloadDto LatestRoomPlayersSync { get; private set; }
+        public TurnStateSyncPayloadDto LatestTurnStateSync { get; private set; }
 
         public event Action OnConnected;
         public event Action<string> OnDisconnected;
         public event Action<WelcomePayloadDto> OnWelcome;
         public event Action<RoomListPayloadDto> OnRoomListReceived;
         public event Action<RoomStatePayloadDto> OnRoomStateUpdated;
+        public event Action<RoomPlayersSyncPayloadDto> OnRoomPlayersSynced;
+        public event Action<TurnStateSyncPayloadDto> OnTurnStateSynced;
         public event Action<GameEventPayloadDto> OnGameEventReceived;
         public event Action<SeeFuturePayloadDto> OnSeeFutureReceived;
         public event Action<ErrorPayloadDto> OnServerError;
@@ -117,6 +121,8 @@ namespace DontBoomMe.Network
             _manualDisconnect = true;
             LastPingMs = -1;
             LatestRoomState = null;
+            LatestRoomPlayersSync = null;
+            LatestTurnStateSync = null;
             PlayerId = string.Empty;
             CleanupSocket();
         }
@@ -143,6 +149,8 @@ namespace DontBoomMe.Network
             ReconnectToken = string.Empty;
             PlayerId = string.Empty;
             LatestRoomState = null;
+            LatestRoomPlayersSync = null;
+            LatestTurnStateSync = null;
         }
 
         // ======================== 大厅与房间指令 ========================
@@ -332,6 +340,28 @@ namespace DontBoomMe.Network
                     {
                         LatestRoomState = pkt.payload;
                         EnqueueMainThread(() => OnRoomStateUpdated?.Invoke(pkt.payload));
+                    }
+                    break;
+                }
+
+                case "RoomPlayersSync":
+                {
+                    var pkt = JsonUtility.FromJson<PacketWrapper<RoomPlayersSyncPayloadDto>>(rawJson);
+                    if (pkt?.payload != null)
+                    {
+                        LatestRoomPlayersSync = pkt.payload;
+                        EnqueueMainThread(() => OnRoomPlayersSynced?.Invoke(pkt.payload));
+                    }
+                    break;
+                }
+
+                case "TurnStateSync":
+                {
+                    var pkt = JsonUtility.FromJson<PacketWrapper<TurnStateSyncPayloadDto>>(rawJson);
+                    if (pkt?.payload != null)
+                    {
+                        LatestTurnStateSync = pkt.payload;
+                        EnqueueMainThread(() => OnTurnStateSynced?.Invoke(pkt.payload));
                     }
                     break;
                 }

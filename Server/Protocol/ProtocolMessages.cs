@@ -113,11 +113,43 @@ public sealed class PlayerPublicStateDto
     public string PlayerId { get; set; } = string.Empty;
     public string Nickname { get; set; } = string.Empty;
     public int SeatIndex { get; set; }
+    public int AvatarIndex { get; set; }
     public bool IsReady { get; set; }
     public bool IsAlive { get; set; }
     public bool IsSpectator { get; set; }
     public bool IsConnected { get; set; }
     public int HandCount { get; set; }
+}
+
+public sealed class RoomPlayerSyncItemDto
+{
+    public string PlayerId { get; set; } = string.Empty;
+    public string PlayerName { get; set; } = string.Empty;
+    public int SeatIndex { get; set; }
+    public int AvatarIndex { get; set; }
+    public int HandCount { get; set; }
+    public bool IsAlive { get; set; }
+    public bool IsOnline { get; set; }
+    public bool IsSpectator { get; set; }
+}
+
+public sealed class RoomPlayersSyncDto
+{
+    public string RoomId { get; set; } = string.Empty;
+    public RoomLifecycleState RoomState { get; set; }
+    public List<RoomPlayerSyncItemDto> Players { get; set; } = new();
+}
+
+public sealed class TurnStateSyncDto
+{
+    public string RoomId { get; set; } = string.Empty;
+    public RoomLifecycleState RoomState { get; set; }
+    public string CurrentPlayerId { get; set; } = string.Empty;
+    public string CurrentPlayerName { get; set; } = string.Empty;
+    public float TurnDuration { get; set; }
+    public float RemainingSeconds { get; set; }
+    public bool IsSuddenDeath { get; set; }
+    public int TurnsRemaining { get; set; }
 }
 
 public sealed class RoomStateSnapshotDto

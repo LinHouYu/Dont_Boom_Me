@@ -9,6 +9,7 @@ public sealed class RoomPlayer
     public string PlayerId { get; init; } = string.Empty;
     public string Nickname { get; set; } = string.Empty;
     public int SeatIndex { get; set; }
+    public int AvatarIndex { get; set; }
     public bool IsReady { get; set; }
     public bool IsAlive { get; set; } = true;
     public bool IsSpectator { get; set; }
@@ -44,10 +45,12 @@ public sealed class GameRoom
     private readonly List<CardInstanceDto> _discardPile = new();
 
     private int _cardSeq;
+    private int _nextAvatarIndex;
     private int _direction = 1;
     private int _currentTurnSeatIndex;
     private int _turnsRemaining;
     private long _turnDeadlineUtcMs;
+    private float _currentTurnDurationSeconds = ServerConfigDefaults.FallbackTurnSeconds;
     private bool _isDeathmatch;
     private string _winnerPlayerId = string.Empty;
 
@@ -55,6 +58,7 @@ public sealed class GameRoom
     private string _pendingActorId = string.Empty;
     private string _pendingSourceId = string.Empty;
     private long _pendingDeadlineUtcMs;
+    private float _pendingDurationSeconds = 20f;
     private CardInstanceDto? _pendingBombCard;
     private List<CardInstanceDto> _pendingPreviewCards = new();
 
@@ -153,6 +157,7 @@ public sealed class GameRoom
                     PlayerId = p.PlayerId,
                     Nickname = p.Nickname,
                     SeatIndex = p.SeatIndex,
+                    AvatarIndex = p.AvatarIndex,
                     IsReady = p.IsReady,
                     IsAlive = p.IsAlive,
                     IsSpectator = p.IsSpectator || (State == RoomLifecycleState.Playing && !p.IsAlive),
@@ -162,6 +167,91 @@ public sealed class GameRoom
                 MyHand = viewer is not null
                     ? viewer.Hand.Select(CloneCard).ToList()
                     : new List<CardInstanceDto>()
+            };
+        }
+    }
+
+    public RoomPlayersSyncDto BuildRoomPlayersSync()
+    {
+        lock (_sync)
+        {
+            return new RoomPlayersSyncDto
+            {
+                RoomId = RoomId,
+                RoomState = State,
+                Players = _players.Select(p => new RoomPlayerSyncItemDto
+                {
+                    PlayerId = p.PlayerId,
+                    PlayerName = p.Nickname,
+                    SeatIndex = p.SeatIndex,
+                    AvatarIndex = p.AvatarIndex,
+                    HandCount = p.Hand.Count,
+                    IsAlive = p.IsAlive,
+                    IsOnline = p.IsConnected,
+                    IsSpectator = p.IsSpectator
+                }).ToList()
+            };
+        }
+    }
+
+    public TurnStateSyncDto BuildTurnStateSync()
+    {
+        lock (_sync)
+        {
+            if (State != RoomLifecycleState.Playing || _players.Count == 0)
+            {
+                return new TurnStateSyncDto
+                {
+                    RoomId = RoomId,
+                    RoomState = State,
+                    CurrentPlayerId = string.Empty,
+                    CurrentPlayerName = string.Empty,
+                    TurnDuration = 0f,
+                    RemainingSeconds = 0f,
+                    IsSuddenDeath = _isDeathmatch,
+                    TurnsRemaining = 0
+                };
+            }
+
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string actorId;
+            string actorName;
+            float duration;
+            long deadlineMs;
+
+            if (_pendingType != PendingActionType.None && !string.IsNullOrEmpty(_pendingActorId))
+            {
+                var pendingActor = _players.FirstOrDefault(p => p.PlayerId == _pendingActorId);
+                actorId = _pendingActorId;
+                actorName = pendingActor?.Nickname ?? string.Empty;
+                duration = MathF.Max(1f, _pendingDurationSeconds);
+                deadlineMs = _pendingDeadlineUtcMs;
+            }
+            else
+            {
+                var turnPlayer = _currentTurnSeatIndex >= 0 && _currentTurnSeatIndex < _players.Count
+                    ? _players[_currentTurnSeatIndex]
+                    : null;
+                actorId = turnPlayer?.PlayerId ?? string.Empty;
+                actorName = turnPlayer?.Nickname ?? string.Empty;
+                duration = MathF.Max(1f, _currentTurnDurationSeconds);
+                deadlineMs = _turnDeadlineUtcMs;
+            }
+
+            var remaining = deadlineMs > nowMs
+                ? (float)((deadlineMs - nowMs) / 1000.0)
+                : 0f;
+
+            return new TurnStateSyncDto
+            {
+                RoomId = RoomId,
+                RoomState = State,
+                CurrentPlayerId = actorId,
+                CurrentPlayerName = actorName,
+                TurnDuration = duration,
+                RemainingSeconds = Math.Clamp(remaining, 0f, duration),
+                IsSuddenDeath = _isDeathmatch,
+                TurnsRemaining = _turnsRemaining
             };
         }
     }
@@ -185,6 +275,7 @@ public sealed class GameRoom
                     PlayerId = playerId,
                     Nickname = nickname,
                     SeatIndex = _players.Count,
+                    AvatarIndex = (_nextAvatarIndex++) % 8,
                     IsReady = false,
                     IsAlive = false,
                     IsSpectator = true,
@@ -205,6 +296,7 @@ public sealed class GameRoom
                 PlayerId = playerId,
                 Nickname = nickname,
                 SeatIndex = _players.Count,
+                AvatarIndex = (_nextAvatarIndex++) % 8,
                 IsReady = _players.Count == 0,
                 IsAlive = true,
                 IsSpectator = false,
@@ -234,7 +326,7 @@ public sealed class GameRoom
         }
     }
 
-    public RoomActionResult RemovePlayer(string playerId, bool isKick, out bool roomShouldClose)
+    public RoomActionResult RemovePlayer(string playerId, bool isKick, int turnTimeoutSeconds, out bool roomShouldClose)
     {
         lock (_sync)
         {
@@ -255,12 +347,12 @@ public sealed class GameRoom
 
                 if (_pendingType != PendingActionType.None && _pendingActorId == playerId)
                 {
-                    AutoResolvePendingUnsafe(events);
+                    AutoResolvePendingUnsafe(events, turnTimeoutSeconds);
                 }
 
                 if (!CheckWinOrDeathmatchUnsafe(events) && IsCurrentTurnPlayerUnsafe(playerId))
                 {
-                    AdvanceToNextAlivePlayerUnsafe(1, events, ServerConfigDefaults.FallbackTurnSeconds);
+                    AdvanceToNextAlivePlayerUnsafe(1, events, turnTimeoutSeconds);
                 }
 
                 _players.Remove(player);
@@ -537,7 +629,8 @@ public sealed class GameRoom
                         _pendingActorId = actor.PlayerId;
                         _pendingSourceId = actor.PlayerId;
                         _pendingPreviewCards = topCards;
-                        _pendingDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(config.PendingActionTimeoutSeconds).ToUnixTimeMilliseconds();
+                        _pendingDurationSeconds = Math.Clamp(config.PendingActionTimeoutSeconds, 5, 180);
+                        _pendingDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(_pendingDurationSeconds).ToUnixTimeMilliseconds();
                     }
                     break;
 
@@ -550,7 +643,8 @@ public sealed class GameRoom
                     _pendingActorId = target!.PlayerId;
                     _pendingSourceId = actor.PlayerId;
                     _pendingPreviewCards.Clear();
-                    _pendingDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(config.PendingActionTimeoutSeconds).ToUnixTimeMilliseconds();
+                    _pendingDurationSeconds = Math.Clamp(config.PendingActionTimeoutSeconds, 5, 180);
+                    _pendingDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(_pendingDurationSeconds).ToUnixTimeMilliseconds();
                     break;
 
                 case CardType.Swap:
@@ -722,7 +816,7 @@ public sealed class GameRoom
                 }
 
                 var events = new List<GameEventNotice>();
-                AutoResolvePendingUnsafe(events);
+                AutoResolvePendingUnsafe(events, config.TurnTimeoutSeconds);
                 if (_pendingType == PendingActionType.None && State == RoomLifecycleState.Playing)
                 {
                     ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
@@ -785,7 +879,8 @@ public sealed class GameRoom
                 _pendingSourceId = actor.PlayerId;
                 _pendingBombCard = drawn;
                 _pendingPreviewCards.Clear();
-                _pendingDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(config.PendingActionTimeoutSeconds).ToUnixTimeMilliseconds();
+                _pendingDurationSeconds = Math.Clamp(config.PendingActionTimeoutSeconds, 5, 180);
+                _pendingDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(_pendingDurationSeconds).ToUnixTimeMilliseconds();
 
                 events.Add(new GameEventNotice("CardDrawn", actor.PlayerId, "", "Bomb",
                     $"{actor.Nickname} 抽到了【炸弹】！自动触发【拆除】，等待选择插回位置"));
@@ -866,7 +961,7 @@ public sealed class GameRoom
         _logHub.Info($"Room:{RoomId}", events[^1].Summary);
     }
 
-    private void AutoResolvePendingUnsafe(List<GameEventNotice> events)
+    private void AutoResolvePendingUnsafe(List<GameEventNotice> events, int turnTimeoutSeconds)
     {
         switch (_pendingType)
         {
@@ -879,7 +974,7 @@ public sealed class GameRoom
                         "拆弹选位超时，系统已将炸弹随机插回牌堆"));
                 }
                 ClearPendingUnsafe();
-                ConsumeCurrentTurnUnsafe(events, ServerConfigDefaults.FallbackTurnSeconds);
+                ConsumeCurrentTurnUnsafe(events, turnTimeoutSeconds);
                 break;
 
             case PendingActionType.ProphecyReorder:
@@ -1007,7 +1102,9 @@ public sealed class GameRoom
 
     private void ResetTurnDeadlineUnsafe(int turnTimeoutSeconds)
     {
-        _turnDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(turnTimeoutSeconds, 5, 300)).ToUnixTimeMilliseconds();
+        var clamped = Math.Clamp(turnTimeoutSeconds, 5, 300);
+        _currentTurnDurationSeconds = clamped;
+        _turnDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(clamped).ToUnixTimeMilliseconds();
     }
 
     private void ClearPendingUnsafe()

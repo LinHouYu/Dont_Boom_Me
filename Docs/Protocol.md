@@ -152,6 +152,8 @@
 | `c2s_set_ready` | C->S | `{ "isReady": true }` 准备/取消准备 |
 | `c2s_start_game` | C->S | `{}` 房主发起开局（需人数 `>= 2` 且全员准备） |
 | `s2c_room_state` | S->C | 广播房间完整快照（见 5.3） |
+| `RoomPlayersSync` | S->C | 广播房间全员玩家状态列表（见 5.3.1） |
+| `TurnStateSync` | S->C | 广播权威回合与倒计时状态（见 5.3.2） |
 | `s2c_kicked` | S->C | `{ "reason": "管理员移出房间" }` |
 
 ---
@@ -192,6 +194,7 @@
         "playerId": "p_8f3a1c2d",
         "nickname": "玩家A",
         "seatIndex": 0,
+        "avatarIndex": 0,
         "isReady": true,
         "isAlive": true,
         "isSpectator": false,
@@ -213,6 +216,69 @@
   - `DefuseInsertBomb`：等待拆弹者提交炸弹插回索引。
   - `ProphecyReorder`：等待预言打出者提交顶 3 张新顺序（`previewCards` 仅对 `actorPlayerId` 可见）。
   - `DemandGiveCard`：等待被索要方选择 1 张手牌交给发起者。
+
+#### 5.3.1 全员玩家状态同步（`RoomPlayersSync`）
+
+任何玩家加入、离开、断线、重连、淘汰、开局发牌或手牌数量发生变化时，服务端立即向房间内**所有在线客户端**广播完整的 `RoomPlayersSync` 消息，驱动顶部横向玩家头像栏的实时同步：
+
+```json
+{
+  "type": "RoomPlayersSync",
+  "payload": {
+    "roomId": "R1001",
+    "roomState": "Playing",
+    "players": [
+      {
+        "playerId": "p_8f3a1c2d",
+        "playerName": "玩家A",
+        "seatIndex": 0,
+        "avatarIndex": 0,
+        "handCount": 5,
+        "isAlive": true,
+        "isOnline": true,
+        "isSpectator": false
+      }
+    ]
+  }
+}
+```
+
+- `playerId` (`string`)：玩家唯一 ID。
+- `playerName` (`string`)：玩家昵称。
+- `seatIndex` (`int`)：座位序号（从 `0` 开始按加入/座位顺序排列）。
+- `avatarIndex` (`int`)：默认头像/配色索引（服务端在玩家加入房间时分配并保持稳定，范围 `0~7` 循环）。
+- `handCount` (`int`)：当前剩余手牌数量。
+- `isAlive` (`bool`)：是否存活（淘汰后为 `false`，客户端头像自动置灰）。
+- `isOnline` (`bool`)：当前 WebSocket 是否在线（断线保留座位期间为 `false`）。
+- `isSpectator` (`bool`)：是否为观战者（中途加入或非参战位）。
+
+#### 5.3.2 权威回合与倒计时同步（`TurnStateSync`）
+
+开局、回合切换、回合重置、残局死斗切换、断线重连或对局结束时，服务端根据 `server_config.json` 中的 `turnTimeoutSeconds`（二次交互期间对应 `pendingActionTimeoutSeconds`）计算权威剩余秒数，立即向房间内所有客户端广播 `TurnStateSync`：
+
+```json
+{
+  "type": "TurnStateSync",
+  "payload": {
+    "roomId": "R1001",
+    "roomState": "Playing",
+    "currentPlayerId": "p_8f3a1c2d",
+    "currentPlayerName": "玩家A",
+    "turnDuration": 30.0,
+    "remainingSeconds": 30.0,
+    "isSuddenDeath": false,
+    "turnsRemaining": 1
+  }
+}
+```
+
+- `currentPlayerId` (`string`)：当前行动玩家 ID（非对局中或已结算时为空字符串）。
+- `currentPlayerName` (`string`)：当前行动玩家昵称（供客户端提示“你的回合 / XXX 思考中”）。
+- `turnDuration` (`float`)：本回合总时长（秒），来源于 `server_config.json`。
+- `remainingSeconds` (`float`)：服务端权威剩余倒计时（秒），客户端据此计算 `remainingSeconds / turnDuration` 并本地平滑递减。
+- `isSuddenDeath` (`bool`)：是否处于残局死斗模式（对应房间 `isDeathmatch`）。
+- `turnsRemaining` (`int`)：当前玩家仍需连续执行的回合次数（甩锅叠加时 `>= 2`）。
+- **超时权威判定**：服务端后台定时巡检（`RoomTimeoutWorker`），当倒计时归零时自动执行超时逻辑——常规模式自动摸牌，残局死斗模式直接判负淘汰——并广播事件、`RoomPlayersSync` 与新的 `TurnStateSync`，防止客户端篡改计时。
 
 ---
 

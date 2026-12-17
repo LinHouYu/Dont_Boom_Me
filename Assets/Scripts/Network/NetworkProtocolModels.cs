@@ -183,11 +183,46 @@ namespace DontBoomMe.Network
         public string playerId;
         public string nickname;
         public int seatIndex;
+        public int avatarIndex;
         public bool isReady;
         public bool isAlive;
         public bool isSpectator;
         public bool isConnected;
         public int handCount;
+    }
+
+    [Serializable]
+    public sealed class RoomPlayerSyncItemDto
+    {
+        public string playerId;
+        public string playerName;
+        public int seatIndex;
+        public int avatarIndex;
+        public int handCount;
+        public bool isAlive;
+        public bool isOnline;
+        public bool isSpectator;
+    }
+
+    [Serializable]
+    public sealed class RoomPlayersSyncPayloadDto
+    {
+        public string roomId;
+        public string roomState;
+        public List<RoomPlayerSyncItemDto> players = new();
+    }
+
+    [Serializable]
+    public sealed class TurnStateSyncPayloadDto
+    {
+        public string roomId;
+        public string roomState;
+        public string currentPlayerId;
+        public string currentPlayerName;
+        public float turnDuration;
+        public float remainingSeconds;
+        public bool isSuddenDeath;
+        public int turnsRemaining;
     }
 
     [Serializable]

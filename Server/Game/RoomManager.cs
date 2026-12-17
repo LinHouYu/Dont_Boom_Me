@@ -572,7 +572,7 @@ public sealed class RoomManager
 
         if (_rooms.TryGetValue(roomId, out var room))
         {
-            var res = room.RemovePlayer(player.PlayerId, isKick, out var shouldClose);
+            var res = room.RemovePlayer(player.PlayerId, isKick, _configService.Current.TurnTimeoutSeconds, out var shouldClose);
             if (shouldClose)
             {
                 _rooms.TryRemove(roomId, out _);
@@ -624,12 +624,17 @@ public sealed class RoomManager
 
     private async Task BroadcastRoomStateAsync(GameRoom room)
     {
+        var playersSync = room.BuildRoomPlayersSync();
+        var turnSync = room.BuildTurnStateSync();
+
         foreach (var pid in room.GetAllPlayerIds())
         {
             if (_playersById.TryGetValue(pid, out var p) && p.Session is { IsOpen: true })
             {
                 var snapshot = room.BuildSnapshotFor(pid);
                 await p.Session.SendAsync("s2c_room_state", snapshot);
+                await p.Session.SendAsync("RoomPlayersSync", playersSync);
+                await p.Session.SendAsync("TurnStateSync", turnSync);
             }
         }
     }
@@ -677,7 +682,7 @@ public sealed class RoomTimeoutWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken))
         {
             await _roomManager.TickTimeoutsAsync();
