@@ -114,16 +114,17 @@ namespace DontBoomMe.UI
 
             return new FuseFireStateParams
             {
-                emitterWidth = 26f,
-                emitterHeight = 9f,
-                emissionRate = 290f,
-                startSpeedMin = 150f,
-                startSpeedMax = 235f,
-                lifetimeMin = 0.50f,
-                lifetimeMax = 0.76f,
-                sizeMin = 7.5f,
-                sizeMax = 14.5f,
-                noiseStrength = 15f,
+                // 适配底边引线的紧凑修长红火（避免遮挡手牌主体）
+                emitterWidth = 24f,
+                emitterHeight = 8f,
+                emissionRate = 280f,
+                startSpeedMin = 125f,
+                startSpeedMax = 185f,
+                lifetimeMin = 0.44f,
+                lifetimeMax = 0.64f,
+                sizeMin = 6.5f,
+                sizeMax = 12.5f,
+                noiseStrength = 14f,
                 noiseFrequency = 1.6f,
                 noiseScrollSpeed = 1.7f,
                 hdrIntensity = 2.40f,
@@ -153,19 +154,19 @@ namespace DontBoomMe.UI
 
             return new FuseFireStateParams
             {
-                // 蓝火比红火宽约 +55%（40 vs 26），喷射高度压低约 42%（更宽、更短、更高密、更狂躁）
-                emitterWidth = 40f,
-                emitterHeight = 12f,
+                // 蓝火比红火宽约 +58%（38 vs 24），喷射高度压低约 42%（更宽、更短、更高密、更狂躁）
+                emitterWidth = 38f,
+                emitterHeight = 11f,
                 emissionRate = 520f,
-                startSpeedMin = 120f,
-                startSpeedMax = 178f,
-                lifetimeMin = 0.33f,
-                lifetimeMax = 0.49f,
-                sizeMin = 7.5f,
-                sizeMax = 14.0f,
-                noiseStrength = 44f,
-                noiseFrequency = 4.2f,
-                noiseScrollSpeed = 5.2f,
+                startSpeedMin = 98f,
+                startSpeedMax = 142f,
+                lifetimeMin = 0.28f,
+                lifetimeMax = 0.42f,
+                sizeMin = 6.5f,
+                sizeMax = 12.0f,
+                noiseStrength = 40f,
+                noiseFrequency = 4.4f,
+                noiseScrollSpeed = 5.4f,
                 hdrIntensity = 2.85f,
                 colorOverLifetime = g
             };

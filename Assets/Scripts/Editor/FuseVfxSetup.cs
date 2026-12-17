@@ -398,9 +398,10 @@ namespace DontBoomMe.EditorTools
             RectTransform timerRt = timerObj.GetComponent<RectTransform>();
             timerRt.anchorMin = new Vector2(0.5f, 0f);
             timerRt.anchorMax = new Vector2(0.5f, 0f);
-            timerRt.pivot = new Vector2(0.5f, 0.5f);
-            timerRt.anchoredPosition = new Vector2(0f, 300f);
-            timerRt.sizeDelta = new Vector2(720f, 92f);
+            timerRt.pivot = new Vector2(0.5f, 0f);
+            // 方案 B：紧贴屏幕最底边（留 12px 安全边距），整体位于静止手牌（Y≈126）正下方不遮挡手牌
+            timerRt.anchoredPosition = new Vector2(0f, 12f);
+            timerRt.sizeDelta = new Vector2(720f, 74f);
 
             // 1. 回合提示行（置于麻绳正下方，避免被向上喷射的像素火焰遮挡）
             GameObject headerObj = new GameObject("回合提示行", typeof(RectTransform));
@@ -410,15 +411,15 @@ namespace DontBoomMe.EditorTools
             headerRt.anchorMax = new Vector2(1f, 0f);
             headerRt.pivot = new Vector2(0.5f, 0f);
             headerRt.anchoredPosition = new Vector2(0f, 0f);
-            headerRt.sizeDelta = new Vector2(-40f, 34f);
+            headerRt.sizeDelta = new Vector2(-40f, 28f);
 
-            Text promptText = CreateStyledText(headerObj.transform, "回合提示文本", "你的回合", chineseFont, 24, CreamColor, TextAnchor.MiddleLeft);
+            Text promptText = CreateStyledText(headerObj.transform, "回合提示文本", "你的回合", chineseFont, 22, CreamColor, TextAnchor.MiddleLeft);
             promptText.rectTransform.anchorMin = new Vector2(0f, 0f);
             promptText.rectTransform.anchorMax = new Vector2(0.75f, 1f);
             promptText.rectTransform.offsetMin = Vector2.zero;
             promptText.rectTransform.offsetMax = Vector2.zero;
 
-            Text secondsText = CreateStyledText(headerObj.transform, "剩余秒数文本", "30s", chineseFont, 26, Color.white, TextAnchor.MiddleRight);
+            Text secondsText = CreateStyledText(headerObj.transform, "剩余秒数文本", "30s", chineseFont, 24, Color.white, TextAnchor.MiddleRight);
             secondsText.rectTransform.anchorMin = new Vector2(0.75f, 0f);
             secondsText.rectTransform.anchorMax = new Vector2(1f, 1f);
             secondsText.rectTransform.offsetMin = Vector2.zero;
@@ -432,7 +433,7 @@ namespace DontBoomMe.EditorTools
             ropeContainerRt.anchorMax = new Vector2(0.5f, 1f);
             ropeContainerRt.pivot = new Vector2(0.5f, 1f);
             ropeContainerRt.anchoredPosition = new Vector2(0f, 0f);
-            ropeContainerRt.sizeDelta = new Vector2(680f, 52f);
+            ropeContainerRt.sizeDelta = new Vector2(680f, 42f);
 
             // 3. 卡通麻绳条（粗黑边编织麻绳 + 燃烧灰烬 Shader）
             GameObject ropeObj = new GameObject("卡通麻绳条", typeof(RectTransform), typeof(Image));
@@ -566,8 +567,8 @@ namespace DontBoomMe.EditorTools
             main.simulationSpace = ParticleSystemSimulationSpace.Local;
             main.gravityModifier = 0f;
             main.maxParticles = 240;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.85f, 1.55f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(22f, 56f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.65f, 1.15f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(18f, 44f);
             main.startSize = new ParticleSystem.MinMaxCurve(
                 config != null ? config.ashSizeMin : 4.5f,
                 config != null ? config.ashSizeMax : 8.5f);
@@ -582,14 +583,14 @@ namespace DontBoomMe.EditorTools
             var shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Box;
-            shape.scale = new Vector3(34f, 8f, 1f);
+            shape.scale = new Vector3(30f, 6f, 1f);
 
             var vol = ps.velocityOverLifetime;
             vol.enabled = true;
             vol.space = ParticleSystemSimulationSpace.Local;
-            vol.x = new ParticleSystem.MinMaxCurve(-18f, 24f);
+            vol.x = new ParticleSystem.MinMaxCurve(-16f, 22f);
             vol.y = new ParticleSystem.MinMaxCurve(0f, 0f);
-            vol.z = new ParticleSystem.MinMaxCurve(28f, 68f); // 模拟轻重力向下飘落
+            vol.z = new ParticleSystem.MinMaxCurve(20f, 48f); // 模拟轻重力向下飘落，适配底边高度
 
             var col = ps.colorOverLifetime;
             col.enabled = true;

@@ -23,16 +23,16 @@ MonoBehaviour:
   criticalEmberHdrColor: {r: 0.32, g: 2.95, b: 4.4, a: 1}
   ashColor: {r: 0.18, g: 0.18, b: 0.2, a: 1}
   normalFire:
-    emitterWidth: 26
-    emitterHeight: 9
-    emissionRate: 290
-    startSpeedMin: 150
-    startSpeedMax: 235
-    lifetimeMin: 0.5
-    lifetimeMax: 0.76
-    sizeMin: 7.5
-    sizeMax: 14.5
-    noiseStrength: 15
+    emitterWidth: 24
+    emitterHeight: 8
+    emissionRate: 280
+    startSpeedMin: 125
+    startSpeedMax: 185
+    lifetimeMin: 0.44
+    lifetimeMax: 0.64
+    sizeMin: 6.5
+    sizeMax: 12.5
+    noiseStrength: 14
     noiseFrequency: 1.6
     noiseScrollSpeed: 1.7
     hdrIntensity: 2.4
@@ -67,18 +67,18 @@ MonoBehaviour:
       m_NumColorKeys: 5
       m_NumAlphaKeys: 4
   criticalFire:
-    emitterWidth: 40
-    emitterHeight: 12
+    emitterWidth: 38
+    emitterHeight: 11
     emissionRate: 520
-    startSpeedMin: 120
-    startSpeedMax: 178
-    lifetimeMin: 0.33
-    lifetimeMax: 0.49
-    sizeMin: 7.5
-    sizeMax: 14
-    noiseStrength: 44
-    noiseFrequency: 4.2
-    noiseScrollSpeed: 5.2
+    startSpeedMin: 98
+    startSpeedMax: 142
+    lifetimeMin: 0.28
+    lifetimeMax: 0.42
+    sizeMin: 6.5
+    sizeMax: 12
+    noiseStrength: 40
+    noiseFrequency: 4.4
+    noiseScrollSpeed: 5.4
     hdrIntensity: 2.85
     colorOverLifetime:
       serializedVersion: 2
