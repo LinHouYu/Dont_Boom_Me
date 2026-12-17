@@ -1,0 +1,1042 @@
+using DontBoomMe.Server.Config;
+using DontBoomMe.Server.Logging;
+using DontBoomMe.Server.Protocol;
+
+namespace DontBoomMe.Server.Game;
+
+public sealed class RoomPlayer
+{
+    public string PlayerId { get; init; } = string.Empty;
+    public string Nickname { get; set; } = string.Empty;
+    public int SeatIndex { get; set; }
+    public bool IsReady { get; set; }
+    public bool IsAlive { get; set; } = true;
+    public bool IsConnected { get; set; } = true;
+    public List<CardInstanceDto> Hand { get; } = new();
+}
+
+public sealed record GameEventNotice(
+    string EventType,
+    string ActorPlayerId,
+    string TargetPlayerId,
+    string CardType,
+    string Summary);
+
+public sealed record RoomActionResult(
+    bool Success,
+    string? ErrorCode = null,
+    string? ErrorMessage = null,
+    List<GameEventNotice>? Events = null,
+    (string PlayerId, List<CardInstanceDto> Cards)? PrivateSeeFuture = null);
+
+/// <summary>
+/// 单房间权威状态机（支持 2~5 人局、56 张牌完整规则、二次交互、复活、强欲与残局死斗模式）。
+/// </summary>
+public sealed class GameRoom
+{
+    private readonly object _sync = new();
+    private readonly Random _rng = new();
+    private readonly BattleLogHub _logHub;
+
+    private readonly List<RoomPlayer> _players = new();
+    private readonly List<CardInstanceDto> _deck = new();
+    private readonly List<CardInstanceDto> _discardPile = new();
+
+    private int _cardSeq;
+    private int _direction = 1;
+    private int _currentTurnSeatIndex;
+    private int _turnsRemaining;
+    private long _turnDeadlineUtcMs;
+    private bool _isDeathmatch;
+    private string _winnerPlayerId = string.Empty;
+
+    private PendingActionType _pendingType = PendingActionType.None;
+    private string _pendingActorId = string.Empty;
+    private string _pendingSourceId = string.Empty;
+    private long _pendingDeadlineUtcMs;
+    private CardInstanceDto? _pendingBombCard;
+    private List<CardInstanceDto> _pendingPreviewCards = new();
+
+    public string RoomId { get; }
+    public string RoomName { get; }
+    public int MaxPlayers { get; }
+    public string HostPlayerId { get; private set; } = string.Empty;
+    public RoomLifecycleState State { get; private set; } = RoomLifecycleState.Waiting;
+
+    public GameRoom(string roomId, string roomName, int maxPlayers, BattleLogHub logHub)
+    {
+        RoomId = roomId;
+        RoomName = roomName;
+        MaxPlayers = Math.Clamp(maxPlayers, 2, 5);
+        _logHub = logHub;
+    }
+
+    public int PlayerCount
+    {
+        get { lock (_sync) return _players.Count; }
+    }
+
+    public RoomSummaryDto GetSummary()
+    {
+        lock (_sync)
+        {
+            return new RoomSummaryDto
+            {
+                RoomId = RoomId,
+                RoomName = RoomName,
+                PlayerCount = _players.Count,
+                MaxPlayers = MaxPlayers,
+                State = State,
+                DeckCount = _deck.Count,
+                RemainingBombs = CountRemainingBombsUnsafe(),
+                IsDeathmatch = _isDeathmatch
+            };
+        }
+    }
+
+    public List<string> GetAllPlayerIds()
+    {
+        lock (_sync)
+        {
+            return _players.Select(p => p.PlayerId).ToList();
+        }
+    }
+
+    public RoomStateSnapshotDto BuildSnapshotFor(string viewerPlayerId)
+    {
+        lock (_sync)
+        {
+            var viewer = _players.FirstOrDefault(p => p.PlayerId == viewerPlayerId);
+            var currentTurnPlayerId = State == RoomLifecycleState.Playing && _currentTurnSeatIndex >= 0 && _currentTurnSeatIndex < _players.Count
+                ? _players[_currentTurnSeatIndex].PlayerId
+                : string.Empty;
+
+            var pending = new PendingActionDto
+            {
+                ActionType = _pendingType,
+                ActorPlayerId = _pendingActorId,
+                SourcePlayerId = _pendingSourceId,
+                DeadlineUtcMs = _pendingDeadlineUtcMs,
+                PreviewCards = _pendingType == PendingActionType.ProphecyReorder && viewerPlayerId == _pendingActorId
+                    ? _pendingPreviewCards.Select(CloneCard).ToList()
+                    : new List<CardInstanceDto>()
+            };
+
+            return new RoomStateSnapshotDto
+            {
+                RoomId = RoomId,
+                RoomName = RoomName,
+                HostPlayerId = HostPlayerId,
+                State = State,
+                Direction = _direction,
+                DeckCount = _deck.Count,
+                RemainingBombs = CountRemainingBombsUnsafe(),
+                IsDeathmatch = _isDeathmatch,
+                CurrentTurnPlayerId = currentTurnPlayerId,
+                TurnsRemaining = _turnsRemaining,
+                TurnDeadlineUtcMs = _turnDeadlineUtcMs,
+                TopDiscardCard = _discardPile.Count > 0 ? CloneCard(_discardPile[^1]) : null,
+                PendingAction = pending,
+                WinnerPlayerId = _winnerPlayerId,
+                Players = _players.Select(p => new PlayerPublicStateDto
+                {
+                    PlayerId = p.PlayerId,
+                    Nickname = p.Nickname,
+                    SeatIndex = p.SeatIndex,
+                    IsReady = p.IsReady,
+                    IsAlive = p.IsAlive,
+                    IsConnected = p.IsConnected,
+                    HandCount = p.Hand.Count
+                }).ToList(),
+                MyHand = viewer is not null
+                    ? viewer.Hand.Select(CloneCard).ToList()
+                    : new List<CardInstanceDto>()
+            };
+        }
+    }
+
+    public RoomActionResult TryAddPlayer(string playerId, string nickname)
+    {
+        lock (_sync)
+        {
+            var existing = _players.FirstOrDefault(p => p.PlayerId == playerId);
+            if (existing is not null)
+            {
+                existing.IsConnected = true;
+                existing.Nickname = nickname;
+                return new RoomActionResult(true);
+            }
+
+            if (State == RoomLifecycleState.Playing)
+            {
+                return Fail("ROOM_ALREADY_STARTED", "对局已开始，无法加入该房间");
+            }
+
+            if (_players.Count >= MaxPlayers)
+            {
+                return Fail("ROOM_FULL", "房间人数已满");
+            }
+
+            var player = new RoomPlayer
+            {
+                PlayerId = playerId,
+                Nickname = nickname,
+                SeatIndex = _players.Count,
+                IsReady = _players.Count == 0,
+                IsAlive = true,
+                IsConnected = true
+            };
+            _players.Add(player);
+
+            if (string.IsNullOrEmpty(HostPlayerId))
+            {
+                HostPlayerId = playerId;
+            }
+
+            _logHub.Info($"Room:{RoomId}", $"{nickname} 加入房间（当前 {_players.Count}/{MaxPlayers}）");
+            return new RoomActionResult(true);
+        }
+    }
+
+    public void SetPlayerConnectionState(string playerId, bool isConnected)
+    {
+        lock (_sync)
+        {
+            var player = _players.FirstOrDefault(p => p.PlayerId == playerId);
+            if (player is not null)
+            {
+                player.IsConnected = isConnected;
+            }
+        }
+    }
+
+    public RoomActionResult RemovePlayer(string playerId, bool isKick, out bool roomShouldClose)
+    {
+        lock (_sync)
+        {
+            var events = new List<GameEventNotice>();
+            var player = _players.FirstOrDefault(p => p.PlayerId == playerId);
+            if (player is null)
+            {
+                roomShouldClose = _players.Count == 0;
+                return new RoomActionResult(true);
+            }
+
+            if (State == RoomLifecycleState.Playing)
+            {
+                player.IsAlive = false;
+                player.IsConnected = false;
+                events.Add(new GameEventNotice("PlayerEliminated", player.PlayerId, "", "",
+                    $"{player.Nickname} {(isKick ? "被管理员移出房间" : "离开了对局")}，已判淘汰"));
+
+                if (_pendingType != PendingActionType.None && _pendingActorId == playerId)
+                {
+                    AutoResolvePendingUnsafe(events);
+                }
+
+                if (!CheckWinOrDeathmatchUnsafe(events) && IsCurrentTurnPlayerUnsafe(playerId))
+                {
+                    AdvanceToNextAlivePlayerUnsafe(1, events, ServerConfigDefaults.FallbackTurnSeconds);
+                }
+
+                _players.Remove(player);
+                ReindexSeatsUnsafe();
+            }
+            else
+            {
+                _players.Remove(player);
+                ReindexSeatsUnsafe();
+            }
+
+            if (HostPlayerId == playerId)
+            {
+                HostPlayerId = _players.FirstOrDefault()?.PlayerId ?? string.Empty;
+            }
+
+            roomShouldClose = _players.Count == 0;
+            _logHub.Info($"Room:{RoomId}", $"{player.Nickname} 离开房间（剩余 {_players.Count} 人）");
+            return new RoomActionResult(true, Events: events);
+        }
+    }
+
+    public RoomActionResult SetReady(string playerId, bool isReady)
+    {
+        lock (_sync)
+        {
+            if (State == RoomLifecycleState.Playing)
+            {
+                return Fail("ROOM_ALREADY_STARTED", "对局进行中无法修改准备状态");
+            }
+
+            var player = _players.FirstOrDefault(p => p.PlayerId == playerId);
+            if (player is null)
+            {
+                return Fail("ROOM_NOT_FOUND", "你不在该房间内");
+            }
+
+            player.IsReady = isReady;
+            return new RoomActionResult(true);
+        }
+    }
+
+    public RoomActionResult StartGame(string requesterId, ServerConfig config)
+    {
+        lock (_sync)
+        {
+            if (HostPlayerId != requesterId)
+            {
+                return Fail("NOT_HOST", "仅房主可以开始游戏");
+            }
+
+            if (_players.Count < 2)
+            {
+                return Fail("NOT_ENOUGH_PLAYERS", "至少需要 2 名玩家才能开局");
+            }
+
+            if (_players.Any(p => p.PlayerId != HostPlayerId && !p.IsReady))
+            {
+                return Fail("PLAYERS_NOT_READY", "还有玩家未准备");
+            }
+
+            var events = new List<GameEventNotice>();
+            _deck.Clear();
+            _discardPile.Clear();
+            _cardSeq = 0;
+            _direction = 1;
+            _isDeathmatch = false;
+            _winnerPlayerId = string.Empty;
+            ClearPendingUnsafe();
+
+            var bombs = new List<CardInstanceDto>();
+            var defuses = new List<CardInstanceDto>();
+            var normalCards = new List<CardInstanceDto>();
+
+            foreach (var kvp in config.DeckCounts)
+            {
+                if (!Enum.TryParse<CardType>(kvp.Key, true, out var cardType) || kvp.Value <= 0)
+                {
+                    continue;
+                }
+
+                for (var i = 0; i < kvp.Value; i++)
+                {
+                    var card = new CardInstanceDto
+                    {
+                        InstanceId = $"c_{++_cardSeq:D3}",
+                        CardType = cardType
+                    };
+
+                    if (cardType == CardType.Bomb)
+                    {
+                        bombs.Add(card);
+                    }
+                    else if (cardType == CardType.Defuse)
+                    {
+                        defuses.Add(card);
+                    }
+                    else
+                    {
+                        normalCards.Add(card);
+                    }
+                }
+            }
+
+            ShuffleListUnsafe(defuses);
+            ShuffleListUnsafe(normalCards);
+
+            // 开局每人保底 1 张拆除
+            foreach (var player in _players)
+            {
+                player.Hand.Clear();
+                player.IsAlive = true;
+                player.IsReady = true;
+
+                if (defuses.Count > 0)
+                {
+                    player.Hand.Add(PopLast(defuses));
+                }
+            }
+
+            // 剩余拆除放回非炸弹牌池洗混
+            normalCards.AddRange(defuses);
+            ShuffleListUnsafe(normalCards);
+
+            // 补足初始手牌数（默认每人 5 张）
+            var targetHandSize = Math.Max(1, config.InitialHandSize);
+            foreach (var player in _players)
+            {
+                while (player.Hand.Count < targetHandSize && normalCards.Count > 0)
+                {
+                    player.Hand.Add(PopLast(normalCards));
+                }
+            }
+
+            // 将配置数量的炸弹洗入剩余牌堆
+            _deck.AddRange(normalCards);
+            _deck.AddRange(bombs);
+            ShuffleListUnsafe(_deck);
+
+            State = RoomLifecycleState.Playing;
+            _currentTurnSeatIndex = _rng.Next(_players.Count);
+            _turnsRemaining = 1;
+            ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
+
+            var starter = _players[_currentTurnSeatIndex];
+            var startSummary = $"对局开始！共 {_players.Count} 人，牌堆剩余 {_deck.Count} 张（炸弹 {bombs.Count} 张），先手：{starter.Nickname}";
+            events.Add(new GameEventNotice("GameStarted", starter.PlayerId, "", "", startSummary));
+            _logHub.Info($"Room:{RoomId}", startSummary);
+
+            CheckWinOrDeathmatchUnsafe(events);
+            return new RoomActionResult(true, Events: events);
+        }
+    }
+
+    public RoomActionResult PlayCard(string playerId, string cardInstanceId, string targetPlayerId, ServerConfig config)
+    {
+        lock (_sync)
+        {
+            if (State != RoomLifecycleState.Playing)
+            {
+                return Fail("INVALID_ACTION", "当前未处于对局中");
+            }
+
+            if (_pendingType != PendingActionType.None)
+            {
+                return Fail("PENDING_ACTION_REQUIRED", "当前有待完成的二次交互操作");
+            }
+
+            if (!IsCurrentTurnPlayerUnsafe(playerId))
+            {
+                return Fail("NOT_YOUR_TURN", "当前不是你的回合");
+            }
+
+            var actor = _players[_currentTurnSeatIndex];
+            var cardIndex = actor.Hand.FindIndex(c => c.InstanceId == cardInstanceId);
+            if (cardIndex < 0)
+            {
+                return Fail("INVALID_CARD", "手牌中不存在该卡牌");
+            }
+
+            var card = actor.Hand[cardIndex];
+            if (card.CardType is CardType.Bomb or CardType.Defuse or CardType.Revive)
+            {
+                return Fail("INVALID_CARD", $"【{card.CardType.ToDisplayName()}】为被动牌，无法主动打出");
+            }
+
+            if (_isDeathmatch && card.CardType == CardType.DrawBottom)
+            {
+                return Fail("DEATHMATCH_NO_DRAW", "残局死斗模式下禁止摸牌与抽底，请打出过回合类牌");
+            }
+
+            RoomPlayer? target = null;
+            if (card.CardType is CardType.Demand or CardType.Swap)
+            {
+                target = _players.FirstOrDefault(p => p.PlayerId == targetPlayerId && p.IsAlive && p.PlayerId != playerId);
+                if (target is null)
+                {
+                    return Fail("INVALID_TARGET", "请选择一名有效的存活目标玩家");
+                }
+
+                if (card.CardType == CardType.Demand && target.Hand.Count == 0)
+                {
+                    return Fail("INVALID_TARGET", "目标玩家当前没有手牌，无法索要");
+                }
+            }
+
+            actor.Hand.RemoveAt(cardIndex);
+            _discardPile.Add(card);
+
+            var events = new List<GameEventNotice>
+            {
+                new("CardPlayed", actor.PlayerId, target?.PlayerId ?? "", card.CardType.ToString(),
+                    target is null
+                        ? $"{actor.Nickname} 打出了【{card.CardType.ToDisplayName()}】"
+                        : $"{actor.Nickname} 对 {target.Nickname} 打出了【{card.CardType.ToDisplayName()}】")
+            };
+            _logHub.Info($"Room:{RoomId}", events[0].Summary);
+
+            (string PlayerId, List<CardInstanceDto> Cards)? seeFuturePayload = null;
+
+            switch (card.CardType)
+            {
+                case CardType.Skip:
+                    ConsumeCurrentTurnUnsafe(events, config.TurnTimeoutSeconds);
+                    break;
+
+                case CardType.Reverse:
+                    _direction *= -1;
+                    ConsumeCurrentTurnUnsafe(events, config.TurnTimeoutSeconds);
+                    break;
+
+                case CardType.PassTheBuck:
+                    TransferTurnsToNextUnsafe(_turnsRemaining + 1, events, config.TurnTimeoutSeconds);
+                    break;
+
+                case CardType.PassTheBuckX2:
+                    TransferTurnsToNextUnsafe(_turnsRemaining + 2, events, config.TurnTimeoutSeconds);
+                    break;
+
+                case CardType.Shuffle:
+                    ShuffleListUnsafe(_deck);
+                    events.Add(new GameEventNotice("DeckShuffled", actor.PlayerId, "", "Shuffle", $"{actor.Nickname} 洗混了牌堆"));
+                    ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
+                    break;
+
+                case CardType.SeeFuture:
+                    var topPeek = _deck.Take(3).Select(CloneCard).ToList();
+                    seeFuturePayload = (actor.PlayerId, topPeek);
+                    ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
+                    break;
+
+                case CardType.Prophecy:
+                    if (_deck.Count > 0)
+                    {
+                        var topCards = _deck.Take(3).Select(CloneCard).ToList();
+                        _pendingType = PendingActionType.ProphecyReorder;
+                        _pendingActorId = actor.PlayerId;
+                        _pendingSourceId = actor.PlayerId;
+                        _pendingPreviewCards = topCards;
+                        _pendingDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(config.PendingActionTimeoutSeconds).ToUnixTimeMilliseconds();
+                    }
+                    break;
+
+                case CardType.DrawBottom:
+                    ResolveDrawFromDeckUnsafe(actor, fromBottom: true, events, config);
+                    break;
+
+                case CardType.Demand:
+                    _pendingType = PendingActionType.DemandGiveCard;
+                    _pendingActorId = target!.PlayerId;
+                    _pendingSourceId = actor.PlayerId;
+                    _pendingPreviewCards.Clear();
+                    _pendingDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(config.PendingActionTimeoutSeconds).ToUnixTimeMilliseconds();
+                    break;
+
+                case CardType.Swap:
+                    var tempHand = actor.Hand.ToList();
+                    actor.Hand.Clear();
+                    actor.Hand.AddRange(target!.Hand);
+                    target.Hand.Clear();
+                    target.Hand.AddRange(tempHand);
+                    events.Add(new GameEventNotice("HandsSwapped", actor.PlayerId, target.PlayerId, "Swap",
+                        $"{actor.Nickname} 与 {target.Nickname} 交换了全部手牌"));
+                    ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
+                    break;
+
+                case CardType.Greed:
+                    ResolveGreedUnsafe(actor, events);
+                    ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
+                    CheckWinOrDeathmatchUnsafe(events);
+                    break;
+            }
+
+            return new RoomActionResult(true, Events: events, PrivateSeeFuture: seeFuturePayload);
+        }
+    }
+
+    public RoomActionResult DrawCard(string playerId, ServerConfig config)
+    {
+        lock (_sync)
+        {
+            if (State != RoomLifecycleState.Playing)
+            {
+                return Fail("INVALID_ACTION", "当前未处于对局中");
+            }
+
+            if (_pendingType != PendingActionType.None)
+            {
+                return Fail("PENDING_ACTION_REQUIRED", "当前有待完成的二次交互操作");
+            }
+
+            if (!IsCurrentTurnPlayerUnsafe(playerId))
+            {
+                return Fail("NOT_YOUR_TURN", "当前不是你的回合");
+            }
+
+            if (_isDeathmatch)
+            {
+                return Fail("DEATHMATCH_NO_DRAW", "残局死斗模式下禁止摸牌，必须打出过回合类牌");
+            }
+
+            var actor = _players[_currentTurnSeatIndex];
+            var events = new List<GameEventNotice>();
+            ResolveDrawFromDeckUnsafe(actor, fromBottom: false, events, config);
+            return new RoomActionResult(true, Events: events);
+        }
+    }
+
+    public RoomActionResult SubmitDefuseInsert(string playerId, int insertIndex, ServerConfig config)
+    {
+        lock (_sync)
+        {
+            if (_pendingType != PendingActionType.DefuseInsertBomb || _pendingActorId != playerId || _pendingBombCard is null)
+            {
+                return Fail("INVALID_ACTION", "当前无需执行拆弹插回操作");
+            }
+
+            var clamped = Math.Clamp(insertIndex, 0, _deck.Count);
+            _deck.Insert(clamped, _pendingBombCard);
+            var actor = _players.FirstOrDefault(p => p.PlayerId == playerId);
+            var events = new List<GameEventNotice>
+            {
+                new("BombDefused", playerId, "", "Defuse",
+                    $"{actor?.Nickname ?? playerId} 成功拆除炸弹，并将其秘密插回了牌堆")
+            };
+            _logHub.Info($"Room:{RoomId}", events[0].Summary);
+
+            ClearPendingUnsafe();
+            ConsumeCurrentTurnUnsafe(events, config.TurnTimeoutSeconds);
+            return new RoomActionResult(true, Events: events);
+        }
+    }
+
+    public RoomActionResult SubmitProphecyReorder(string playerId, List<string> orderedIds, ServerConfig config)
+    {
+        lock (_sync)
+        {
+            if (_pendingType != PendingActionType.ProphecyReorder || _pendingActorId != playerId)
+            {
+                return Fail("INVALID_ACTION", "当前无需执行预言重排操作");
+            }
+
+            var count = Math.Min(3, _deck.Count);
+            var currentTop = _deck.Take(count).ToList();
+            if (orderedIds is not null &&
+                orderedIds.Count == count &&
+                orderedIds.Distinct().Count() == count &&
+                orderedIds.All(id => currentTop.Any(c => c.InstanceId == id)))
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    _deck[i] = currentTop.First(c => c.InstanceId == orderedIds[i]);
+                }
+            }
+
+            var actor = _players.FirstOrDefault(p => p.PlayerId == playerId);
+            var events = new List<GameEventNotice>
+            {
+                new("CardPlayed", playerId, "", "Prophecy", $"{actor?.Nickname ?? playerId} 完成了牌堆顶预言重排")
+            };
+
+            ClearPendingUnsafe();
+            ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
+            return new RoomActionResult(true, Events: events);
+        }
+    }
+
+    public RoomActionResult SubmitDemandGive(string playerId, string cardInstanceId, ServerConfig config)
+    {
+        lock (_sync)
+        {
+            if (_pendingType != PendingActionType.DemandGiveCard || _pendingActorId != playerId)
+            {
+                return Fail("INVALID_ACTION", "当前无需回应索要");
+            }
+
+            var giver = _players.FirstOrDefault(p => p.PlayerId == playerId);
+            var receiver = _players.FirstOrDefault(p => p.PlayerId == _pendingSourceId);
+            if (giver is null || receiver is null)
+            {
+                ClearPendingUnsafe();
+                return new RoomActionResult(true);
+            }
+
+            var idx = giver.Hand.FindIndex(c => c.InstanceId == cardInstanceId);
+            if (idx < 0)
+            {
+                return Fail("INVALID_CARD", "你手牌中没有这张牌");
+            }
+
+            var card = giver.Hand[idx];
+            giver.Hand.RemoveAt(idx);
+            receiver.Hand.Add(card);
+
+            var events = new List<GameEventNotice>
+            {
+                new("CardDemanded", giver.PlayerId, receiver.PlayerId, "",
+                    $"{giver.Nickname} 向 {receiver.Nickname} 交出了 1 张手牌")
+            };
+            _logHub.Info($"Room:{RoomId}", events[0].Summary);
+
+            ClearPendingUnsafe();
+            ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
+            return new RoomActionResult(true, Events: events);
+        }
+    }
+
+    public RoomActionResult? CheckTimeout(long nowUtcMs, ServerConfig config)
+    {
+        lock (_sync)
+        {
+            if (State != RoomLifecycleState.Playing)
+            {
+                return null;
+            }
+
+            if (_pendingType != PendingActionType.None)
+            {
+                if (nowUtcMs < _pendingDeadlineUtcMs)
+                {
+                    return null;
+                }
+
+                var events = new List<GameEventNotice>();
+                AutoResolvePendingUnsafe(events);
+                if (_pendingType == PendingActionType.None && State == RoomLifecycleState.Playing)
+                {
+                    ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
+                }
+                return new RoomActionResult(true, Events: events);
+            }
+
+            if (nowUtcMs < _turnDeadlineUtcMs)
+            {
+                return null;
+            }
+
+            var actor = _players[_currentTurnSeatIndex];
+            var timeoutEvents = new List<GameEventNotice>
+            {
+                new("TurnTimeout", actor.PlayerId, "", "", $"{actor.Nickname} 回合超时")
+            };
+            _logHub.Warn($"Room:{RoomId}", $"{actor.Nickname} 回合超时");
+
+            if (_isDeathmatch)
+            {
+                EliminatePlayerUnsafe(actor, "残局死斗回合超时未打出过回合类牌，直接判负", timeoutEvents, config.TurnTimeoutSeconds);
+            }
+            else
+            {
+                ResolveDrawFromDeckUnsafe(actor, fromBottom: false, timeoutEvents, config);
+            }
+
+            return new RoomActionResult(true, Events: timeoutEvents);
+        }
+    }
+
+    private void ResolveDrawFromDeckUnsafe(RoomPlayer actor, bool fromBottom, List<GameEventNotice> events, ServerConfig config)
+    {
+        if (_deck.Count == 0)
+        {
+            CheckWinOrDeathmatchUnsafe(events);
+            if (_isDeathmatch)
+            {
+                EliminatePlayerUnsafe(actor, "牌堆已空且进入死斗模式，无法摸牌判负", events, config.TurnTimeoutSeconds);
+            }
+            return;
+        }
+
+        var drawIndex = fromBottom ? _deck.Count - 1 : 0;
+        var drawn = _deck[drawIndex];
+        _deck.RemoveAt(drawIndex);
+
+        if (drawn.CardType == CardType.Bomb)
+        {
+            var defuseIdx = actor.Hand.FindIndex(c => c.CardType == CardType.Defuse);
+            if (defuseIdx >= 0)
+            {
+                var defuse = actor.Hand[defuseIdx];
+                actor.Hand.RemoveAt(defuseIdx);
+                _discardPile.Add(defuse);
+
+                _pendingType = PendingActionType.DefuseInsertBomb;
+                _pendingActorId = actor.PlayerId;
+                _pendingSourceId = actor.PlayerId;
+                _pendingBombCard = drawn;
+                _pendingPreviewCards.Clear();
+                _pendingDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(config.PendingActionTimeoutSeconds).ToUnixTimeMilliseconds();
+
+                events.Add(new GameEventNotice("CardDrawn", actor.PlayerId, "", "Bomb",
+                    $"{actor.Nickname} 抽到了【炸弹】！自动触发【拆除】，等待选择插回位置"));
+                _logHub.Info($"Room:{RoomId}", events[^1].Summary);
+                return;
+            }
+
+            var reviveIdx = actor.Hand.FindIndex(c => c.CardType == CardType.Revive);
+            if (reviveIdx >= 0)
+            {
+                var revive = actor.Hand[reviveIdx];
+                actor.Hand.RemoveAt(reviveIdx);
+                _discardPile.Add(revive);
+
+                // 复活：抵消淘汰并将该张炸弹彻底移出游戏（不放回牌堆）
+                events.Add(new GameEventNotice("BombRevived", actor.PlayerId, "", "Revive",
+                    $"{actor.Nickname} 抽到【炸弹】但触发了【复活】！抵消淘汰并将该炸弹彻底移出游戏"));
+                _logHub.Info($"Room:{RoomId}", events[^1].Summary);
+
+                if (!CheckWinOrDeathmatchUnsafe(events))
+                {
+                    ConsumeCurrentTurnUnsafe(events, config.TurnTimeoutSeconds);
+                }
+                else
+                {
+                    ConsumeCurrentTurnUnsafe(events, config.TurnTimeoutSeconds);
+                }
+                return;
+            }
+
+            EliminatePlayerUnsafe(actor, "抽到了【炸弹】且无拆除/复活，被炸飞淘汰", events, config.TurnTimeoutSeconds);
+            return;
+        }
+
+        actor.Hand.Add(drawn);
+        events.Add(new GameEventNotice("CardDrawn", actor.PlayerId, "", "",
+            $"{actor.Nickname} 从牌堆{(fromBottom ? "底部" : "顶部")}摸了 1 张牌（剩余牌堆 {_deck.Count} 张）"));
+
+        if (!CheckWinOrDeathmatchUnsafe(events))
+        {
+            ConsumeCurrentTurnUnsafe(events, config.TurnTimeoutSeconds);
+        }
+        else if (State == RoomLifecycleState.Playing)
+        {
+            ConsumeCurrentTurnUnsafe(events, config.TurnTimeoutSeconds);
+        }
+    }
+
+    private void ResolveGreedUnsafe(RoomPlayer actor, List<GameEventNotice> events)
+    {
+        var skippedBombs = new List<CardInstanceDto>();
+        var drawnCount = 0;
+
+        while (drawnCount < 2 && _deck.Count > 0)
+        {
+            var top = _deck[0];
+            _deck.RemoveAt(0);
+
+            if (top.CardType == CardType.Bomb)
+            {
+                skippedBombs.Add(top);
+                continue;
+            }
+
+            actor.Hand.Add(top);
+            drawnCount++;
+        }
+
+        if (skippedBombs.Count > 0)
+        {
+            _deck.AddRange(skippedBombs);
+            ShuffleListUnsafe(_deck);
+        }
+
+        events.Add(new GameEventNotice("CardDrawn", actor.PlayerId, "", "Greed",
+            $"{actor.Nickname} 发动【强欲】，安全抽取了 {drawnCount} 张非炸弹牌" +
+            (skippedBombs.Count > 0 ? $"（跳过并洗回 {skippedBombs.Count} 张炸弹）" : "")));
+        _logHub.Info($"Room:{RoomId}", events[^1].Summary);
+    }
+
+    private void AutoResolvePendingUnsafe(List<GameEventNotice> events)
+    {
+        switch (_pendingType)
+        {
+            case PendingActionType.DefuseInsertBomb:
+                if (_pendingBombCard is not null)
+                {
+                    var idx = _rng.Next(_deck.Count + 1);
+                    _deck.Insert(idx, _pendingBombCard);
+                    events.Add(new GameEventNotice("BombDefused", _pendingActorId, "", "Defuse",
+                        "拆弹选位超时，系统已将炸弹随机插回牌堆"));
+                }
+                ClearPendingUnsafe();
+                ConsumeCurrentTurnUnsafe(events, ServerConfigDefaults.FallbackTurnSeconds);
+                break;
+
+            case PendingActionType.ProphecyReorder:
+                events.Add(new GameEventNotice("TurnTimeout", _pendingActorId, "", "Prophecy",
+                    "预言重排超时，保持牌堆原顺序"));
+                ClearPendingUnsafe();
+                break;
+
+            case PendingActionType.DemandGiveCard:
+                var giver = _players.FirstOrDefault(p => p.PlayerId == _pendingActorId);
+                var receiver = _players.FirstOrDefault(p => p.PlayerId == _pendingSourceId);
+                if (giver is not null && receiver is not null && giver.Hand.Count > 0)
+                {
+                    var randIdx = _rng.Next(giver.Hand.Count);
+                    var card = giver.Hand[randIdx];
+                    giver.Hand.RemoveAt(randIdx);
+                    receiver.Hand.Add(card);
+                    events.Add(new GameEventNotice("CardDemanded", giver.PlayerId, receiver.PlayerId, "",
+                        $"{giver.Nickname} 回应索要超时，系统随机交出 1 张手牌给 {receiver.Nickname}"));
+                }
+                ClearPendingUnsafe();
+                break;
+        }
+    }
+
+    private void EliminatePlayerUnsafe(RoomPlayer victim, string reason, List<GameEventNotice> events, int turnTimeoutSec)
+    {
+        victim.IsAlive = false;
+        events.Add(new GameEventNotice("PlayerEliminated", victim.PlayerId, "", "Bomb",
+            $"{victim.Nickname} {reason}"));
+        _logHub.Info($"Room:{RoomId}", events[^1].Summary);
+
+        if (!CheckWinOrDeathmatchUnsafe(events))
+        {
+            AdvanceToNextAlivePlayerUnsafe(1, events, turnTimeoutSec);
+        }
+        else if (State == RoomLifecycleState.Playing)
+        {
+            AdvanceToNextAlivePlayerUnsafe(1, events, turnTimeoutSec);
+        }
+    }
+
+    private bool CheckWinOrDeathmatchUnsafe(List<GameEventNotice> events)
+    {
+        if (State != RoomLifecycleState.Playing)
+        {
+            return true;
+        }
+
+        var alivePlayers = _players.Where(p => p.IsAlive).ToList();
+        if (alivePlayers.Count <= 1)
+        {
+            State = RoomLifecycleState.Finished;
+            _winnerPlayerId = alivePlayers.FirstOrDefault()?.PlayerId ?? string.Empty;
+            var winnerName = alivePlayers.FirstOrDefault()?.Nickname ?? "无";
+            ClearPendingUnsafe();
+            events.Add(new GameEventNotice("GameFinished", _winnerPlayerId, "", "",
+                $"对局结束！胜利者：{winnerName}"));
+            _logHub.Info($"Room:{RoomId}", $"对局结束！胜利者：{winnerName}");
+            return true;
+        }
+
+        var remainingBombs = CountRemainingBombsUnsafe();
+        if (!_isDeathmatch && (remainingBombs == 0 || _deck.Count == 0))
+        {
+            _isDeathmatch = true;
+            events.Add(new GameEventNotice("DeathmatchStarted", "", "", "",
+                "【残局死斗模式开启】场上已无炸弹或牌堆已空！禁止摸牌，轮到回合必须打出过回合类牌，否则判负！"));
+            _logHub.Warn($"Room:{RoomId}", "已自动进入【残局死斗模式】");
+            return true;
+        }
+
+        return false;
+    }
+
+    private void ConsumeCurrentTurnUnsafe(List<GameEventNotice> events, int turnTimeoutSec)
+    {
+        if (State != RoomLifecycleState.Playing)
+        {
+            return;
+        }
+
+        _turnsRemaining = Math.Max(0, _turnsRemaining - 1);
+        if (_turnsRemaining > 0 && _players[_currentTurnSeatIndex].IsAlive)
+        {
+            ResetTurnDeadlineUnsafe(turnTimeoutSec);
+            return;
+        }
+
+        AdvanceToNextAlivePlayerUnsafe(1, events, turnTimeoutSec);
+    }
+
+    private void TransferTurnsToNextUnsafe(int newTurnsForNext, List<GameEventNotice> events, int turnTimeoutSec)
+    {
+        if (State != RoomLifecycleState.Playing)
+        {
+            return;
+        }
+
+        AdvanceToNextAlivePlayerUnsafe(Math.Max(1, newTurnsForNext), events, turnTimeoutSec);
+    }
+
+    private void AdvanceToNextAlivePlayerUnsafe(int nextTurnsCount, List<GameEventNotice> events, int turnTimeoutSec)
+    {
+        if (_players.Count == 0 || State != RoomLifecycleState.Playing)
+        {
+            return;
+        }
+
+        var idx = _currentTurnSeatIndex;
+        for (var step = 0; step < _players.Count; step++)
+        {
+            idx = (idx + _direction + _players.Count) % _players.Count;
+            if (_players[idx].IsAlive)
+            {
+                _currentTurnSeatIndex = idx;
+                _turnsRemaining = nextTurnsCount;
+                ResetTurnDeadlineUnsafe(turnTimeoutSec);
+                return;
+            }
+        }
+
+        CheckWinOrDeathmatchUnsafe(events);
+    }
+
+    private void ResetTurnDeadlineUnsafe(int turnTimeoutSeconds)
+    {
+        _turnDeadlineUtcMs = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(turnTimeoutSeconds, 5, 300)).ToUnixTimeMilliseconds();
+    }
+
+    private void ClearPendingUnsafe()
+    {
+        _pendingType = PendingActionType.None;
+        _pendingActorId = string.Empty;
+        _pendingSourceId = string.Empty;
+        _pendingDeadlineUtcMs = 0;
+        _pendingBombCard = null;
+        _pendingPreviewCards.Clear();
+    }
+
+    private int CountRemainingBombsUnsafe()
+    {
+        var inDeck = _deck.Count(c => c.CardType == CardType.Bomb);
+        var inPending = _pendingBombCard is not null ? 1 : 0;
+        return inDeck + inPending;
+    }
+
+    private bool IsCurrentTurnPlayerUnsafe(string playerId)
+    {
+        return _currentTurnSeatIndex >= 0 &&
+               _currentTurnSeatIndex < _players.Count &&
+               _players[_currentTurnSeatIndex].PlayerId == playerId &&
+               _players[_currentTurnSeatIndex].IsAlive;
+    }
+
+    private void ReindexSeatsUnsafe()
+    {
+        for (var i = 0; i < _players.Count; i++)
+        {
+            _players[i].SeatIndex = i;
+        }
+
+        if (_players.Count > 0)
+        {
+            _currentTurnSeatIndex = Math.Clamp(_currentTurnSeatIndex, 0, _players.Count - 1);
+        }
+        else
+        {
+            _currentTurnSeatIndex = 0;
+        }
+    }
+
+    private void ShuffleListUnsafe<T>(List<T> list)
+    {
+        for (var i = list.Count - 1; i > 0; i--)
+        {
+            var j = _rng.Next(i + 1);
+            (list[i], list[j]) = (list[j], list[i]);
+        }
+    }
+
+    private static T PopLast<T>(List<T> list)
+    {
+        var item = list[^1];
+        list.RemoveAt(list.Count - 1);
+        return item;
+    }
+
+    private static CardInstanceDto CloneCard(CardInstanceDto src) => new()
+    {
+        InstanceId = src.InstanceId,
+        CardType = src.CardType
+    };
+
+    private static RoomActionResult Fail(string code, string message) => new(false, code, message);
+}
+
+internal static class ServerConfigDefaults
+{
+    public const int FallbackTurnSeconds = 30;
+}

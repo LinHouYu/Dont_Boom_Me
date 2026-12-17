@@ -1,0 +1,314 @@
+# Dont Boom Me 前后端通信协议文档 (Protocol.md)
+
+> **规范要求**：本项目采用前后端同仓（Monorepo）架构。所有 JSON 消息结构、字段名、枚举值或状态机流程变更，**必须先更新本文档**，再同步修改服务端（`Server/`）与 Unity 客户端（`Assets/Scripts/Network/`）。
+
+---
+
+## 1. 传输层与连接端点
+
+| 服务 | 协议 | 默认端口（可在 `server_config.json` 修改） | 路径 / 说明 |
+| --- | --- | --- | --- |
+| 游戏主通道 | WebSocket (`ws://`) | `5000` | `ws://<LAN_IP>:<Port>/ws` |
+| Web GUI 管理面板 | HTTP (`http://`) | `5000` | `http://<LAN_IP>:<Port>/admin` |
+| 管理面板 API | HTTP REST + WS | `5000` | `/api/admin/*`（需 Bearer Token） |
+| 局域网自动发现 | UDP Broadcast | `5001` | 客户端广播探测，服务端单播回复 + 周期性局域网信标 |
+
+---
+
+## 2. UDP 局域网发现协议（LAN Discovery）
+
+### 2.1 客户端广播探测包（Client -> `255.255.255.255:<UdpPort>`）
+```json
+{
+  "magic": "DBM_DISCOVER_REQ",
+  "protocolVersion": 1
+}
+```
+
+### 2.2 服务端响应 / 周期广播信标（Server -> Client）
+```json
+{
+  "magic": "DBM_DISCOVER_RES",
+  "protocolVersion": 1,
+  "serverName": "Dont Boom Me LAN Server",
+  "lanIps": ["192.168.1.100"],
+  "wsPort": 5000,
+  "onlinePlayers": 3,
+  "maxPlayers": 50,
+  "activeRooms": 1,
+  "maxRooms": 10
+}
+```
+- 客户端收到后可展示在局域网房间/服务器列表中，同时保留手动输入 IP 与端口的连接入口。
+
+---
+
+## 3. WebSocket 通用消息封包
+
+所有客户端与服务端之间的 WebSocket 文本帧均为 UTF-8 JSON，使用统一封包（小驼峰 `camelCase`）：
+
+```json
+{
+  "type": "message_type",
+  "seq": 101,
+  "timestamp": 1734400000000,
+  "payload": {}
+}
+```
+
+- `type` (`string`)：消息类型标识（见第 5 节）。
+- `seq` (`long`)：可选序列号，客户端请求时递增，服务端响应时可原样回传用于关联请求。
+- `timestamp` (`long`)：UTC 毫秒时间戳。
+- `payload` (`object`)：具体业务数据。
+
+---
+
+## 4. 卡牌类型与枚举定义（共 14 种，默认牌库 56 张）
+
+| 枚举名 (`cardType`) | 中文名 | 对应 Unity 资产 | 默认数量 | 分类与核心效果 |
+| --- | --- | --- | --- | --- |
+| `Bomb` | 炸弹 | `12_爆炸` | 4 | 抽到即爆；有拆除则进入拆弹，无拆除但有复活则自动复活并移出炸弹，否则淘汰 |
+| `Defuse` | 拆除 | `01_拆除` | 6 | 抽到炸弹时自动消耗，玩家自选位置（0=牌顶 ~ N=牌底）将炸弹插回牌堆 |
+| `Prophecy` | 预言 | `05_预言` | 4 | 查看牌堆顶最多 3 张牌，并自由重排其顺序 |
+| `SeeFuture` | 透视 | `04_透视` | 5 | 仅查看牌堆顶最多 3 张牌（不改变顺序） |
+| `Skip` | 跳过 | `06_跳过` | 7 | **过回合类**：结束当前 1 个回合（不摸牌） |
+| `Reverse` | 转向 | `07_转向` | 5 | **过回合类**：反转行动顺序并结束当前 1 个回合（2 人局等同跳过） |
+| `PassTheBuck` | 甩锅 | `10_甩锅` | 5 | **过回合类**：结束己方回合，将己方剩余回合数 +1 转移给下家 |
+| `PassTheBuckX2` | 甩锅x2 | `11_甩锅x2` | 3 | **过回合类**：结束己方回合，将己方剩余回合数 +2 转移给下家 |
+| `Shuffle` | 洗牌 | `02_洗牌` | 4 | 立即随机洗混牌堆 |
+| `DrawBottom` | 抽底 | `03_抽底` | 4 | 从牌堆最底部抽 1 张牌来代替正常摸牌结束回合 |
+| `Demand` | 索要 | `08_索要` | 4 | 指定一名存活且有手牌的玩家，由对方自选 1 张手牌交给自己 |
+| `Swap` | 交换 | `09_交换` | 3 | 指定一名存活玩家，双方交换全部手牌 |
+| `Revive` | 复活 | `13_复活` | 1 | 被动保命：抽到炸弹且无拆除时自动消耗，抵消淘汰并将该张炸弹彻底移出游戏 |
+| `Greed` | 强欲 | `14_强欲` | 1 | 安全从牌堆抽 2 张非炸弹牌（遇到炸弹跳过并在抽完后洗回牌堆） |
+
+> **残局死斗模式（Deathmatch）**：当牌堆中剩余炸弹为 0 且场上无待插回炸弹（或牌堆摸空），同时存活人数 `>= 2` 时，服务端自动切入 `isDeathmatch = true`：
+> - 禁止摸牌（`draw_card` 与 `DrawBottom` 不可用）。
+> - 轮到自己回合时，**必须打出至少 1 张过回合类牌**（`Skip` / `Reverse` / `PassTheBuck` / `PassTheBuckX2`）；若回合超时或手牌中没有任何过回合类牌可打（或主动认输），直接判负淘汰。
+
+---
+
+## 5. WebSocket 消息目录
+
+### 5.1 连接、心跳与重连
+
+#### `c2s_hello`（客户端 -> 服务端）
+首次连接或断线重连后立即发送：
+```json
+{
+  "type": "c2s_hello",
+  "payload": {
+    "nickname": "玩家A",
+    "reconnectToken": ""
+  }
+}
+```
+- `reconnectToken` 为空表示新玩家；非空表示尝试断线重连并恢复原 `playerId` 与所在房间状态。
+
+#### `s2c_welcome`（服务端 -> 客户端）
+```json
+{
+  "type": "s2c_welcome",
+  "payload": {
+    "playerId": "p_8f3a1c2d",
+    "nickname": "玩家A",
+    "reconnectToken": "tok_xxxx",
+    "reconnected": false,
+    "roomId": ""
+  }
+}
+```
+
+#### `c2s_ping` / `s2c_pong`
+客户端每 5 秒发送一次 `c2s_ping`，服务端立即回复 `s2c_pong`。
+
+#### `s2c_error`（服务端 -> 客户端）
+```json
+{
+  "type": "s2c_error",
+  "payload": {
+    "code": "INVALID_ACTION",
+    "message": "当前不是你的回合"
+  }
+}
+```
+
+---
+
+### 5.2 大厅与房间管理
+
+| 消息类型 | 方向 | Payload 说明 |
+| --- | --- | --- |
+| `c2s_list_rooms` | C->S | `{}` 请求房间列表 |
+| `s2c_room_list` | S->C | `{ "rooms": [ { "roomId", "roomName", "playerCount", "maxPlayers", "state" } ] }` |
+| `c2s_create_room` | C->S | `{ "roomName": "欢乐局" }` |
+| `c2s_join_room` | C->S | `{ "roomId": "R1001" }` |
+| `c2s_leave_room` | C->S | `{}` 离开当前房间 |
+| `c2s_set_ready` | C->S | `{ "isReady": true }` 准备/取消准备 |
+| `c2s_start_game` | C->S | `{}` 房主发起开局（需人数 `>= 2` 且全员准备） |
+| `s2c_room_state` | S->C | 广播房间完整快照（见 5.3） |
+| `s2c_kicked` | S->C | `{ "reason": "管理员移出房间" }` |
+
+---
+
+### 5.3 对局状态快照（`s2c_room_state`）
+
+每次房间成员变化、发牌、出牌、摸牌、二次交互、回合切换、重连时，服务端向房间内每个玩家发送**个性化视图**（隐藏其他玩家的具体手牌，只发 `handCount`；自己的 `myHand` 完整下发）：
+
+```json
+{
+  "type": "s2c_room_state",
+  "payload": {
+    "roomId": "R1001",
+    "roomName": "欢乐局",
+    "hostPlayerId": "p_8f3a1c2d",
+    "state": "Playing",
+    "direction": 1,
+    "deckCount": 31,
+    "remainingBombs": 4,
+    "isDeathmatch": false,
+    "currentTurnPlayerId": "p_8f3a1c2d",
+    "turnsRemaining": 1,
+    "turnDeadlineUtcMs": 1734400030000,
+    "topDiscardCard": { "instanceId": "c_12", "cardType": "Skip" },
+    "pendingAction": {
+      "actionType": "None",
+      "actorPlayerId": "",
+      "sourcePlayerId": "",
+      "deadlineUtcMs": 0,
+      "previewCards": []
+    },
+    "winnerPlayerId": "",
+    "players": [
+      {
+        "playerId": "p_8f3a1c2d",
+        "nickname": "玩家A",
+        "seatIndex": 0,
+        "isReady": true,
+        "isAlive": true,
+        "isConnected": true,
+        "handCount": 5
+      }
+    ],
+    "myHand": [
+      { "instanceId": "c_01", "cardType": "Defuse" },
+      { "instanceId": "c_07", "cardType": "Skip" }
+    ]
+  }
+}
+```
+
+- `state` 枚举：`Waiting`（等待中）、`Playing`（对局中）、`Finished`（已结算）。
+- `pendingAction.actionType` 枚举：
+  - `None`：常规出牌/摸牌阶段。
+  - `DefuseInsertBomb`：等待拆弹者提交炸弹插回索引。
+  - `ProphecyReorder`：等待预言打出者提交顶 3 张新顺序（`previewCards` 仅对 `actorPlayerId` 可见）。
+  - `DemandGiveCard`：等待被索要方选择 1 张手牌交给发起者。
+
+---
+
+### 5.4 对局操作指令
+
+#### `c2s_play_card`（打出卡牌）
+```json
+{
+  "type": "c2s_play_card",
+  "payload": {
+    "cardInstanceId": "c_07",
+    "targetPlayerId": ""
+  }
+}
+```
+- 打出 `Demand`（索要）或 `Swap`（交换）时，必须传入合法的存活 `targetPlayerId`。
+
+#### `c2s_draw_card`（正常摸牌结束当前回合）
+```json
+{
+  "type": "c2s_draw_card",
+  "payload": {}
+}
+```
+- 死斗模式下禁止摸牌，服务端返回 `DEATHMATCH_NO_DRAW`。
+
+#### `c2s_defuse_insert`（拆除后选择炸弹插回位置）
+```json
+{
+  "type": "c2s_defuse_insert",
+  "payload": {
+    "insertIndex": 0
+  }
+}
+```
+- `0` 表示牌堆最顶部，`deckCount` 表示最底部；超出范围由服务端钳制到 `[0, deckCount]`。
+
+#### `c2s_prophecy_reorder`（预言重排牌堆顶最多 3 张）
+```json
+{
+  "type": "c2s_prophecy_reorder",
+  "payload": {
+    "orderedCardInstanceIds": ["c_31", "c_19", "c_42"]
+  }
+}
+```
+- 数组第 0 项将成为牌堆最顶部（下一张被摸到的牌）。
+
+#### `c2s_demand_give`（回应索要，选择 1 张手牌交出）
+```json
+{
+  "type": "c2s_demand_give",
+  "payload": {
+    "cardInstanceId": "c_15"
+  }
+}
+```
+
+#### `s2c_see_future`（透视私有推送，仅发给打出者）
+```json
+{
+  "type": "s2c_see_future",
+  "payload": {
+    "cards": [
+      { "instanceId": "c_31", "cardType": "Bomb" },
+      { "instanceId": "c_19", "cardType": "Skip" },
+      { "instanceId": "c_42", "cardType": "Shuffle" }
+    ]
+  }
+}
+```
+
+#### `s2c_game_event`（广播局内事件，供客户端播放动画与日志提示）
+```json
+{
+  "type": "s2c_game_event",
+  "payload": {
+    "eventType": "CardPlayed",
+    "actorPlayerId": "p_8f3a1c2d",
+    "targetPlayerId": "",
+    "cardType": "Skip",
+    "summary": "玩家A 打出了【跳过】"
+  }
+}
+```
+常见 `eventType`：`GameStarted`、`CardPlayed`、`CardDrawn`、`BombDefused`、`BombRevived`、`PlayerEliminated`、`DeckShuffled`、`HandsSwapped`、`CardDemanded`、`DeathmatchStarted`、`GameFinished`、`TurnTimeout`。
+
+---
+
+## 6. 错误码列表
+
+| Code | 说明 |
+| --- | --- |
+| `INVALID_JSON` | JSON 解析失败 |
+| `NOT_AUTHENTICATED` | 未先发送 `c2s_hello` |
+| `SERVER_FULL` | 已达 `MaxPlayers` 上限 |
+| `ROOM_LIMIT_REACHED` | 已达 `MaxRooms` 上限 |
+| `ROOM_NOT_FOUND` | 房间不存在 |
+| `ROOM_FULL` | 房间已满 |
+| `ROOM_ALREADY_STARTED` | 对局已开始，无法加入 |
+| `NOT_HOST` | 仅房主可执行该操作 |
+| `NOT_ENOUGH_PLAYERS` | 至少需要 2 名玩家才能开局 |
+| `PLAYERS_NOT_READY` | 仍有玩家未准备 |
+| `NOT_YOUR_TURN` | 当前不是你的回合 |
+| `PENDING_ACTION_REQUIRED` | 当前有待完成的二次交互（拆弹/预言/索要） |
+| `INVALID_CARD` | 手牌中不存在该卡牌或该卡牌不能主动打出 |
+| `INVALID_TARGET` | 目标玩家无效或无手牌 |
+| `DEATHMATCH_NO_DRAW` | 残局死斗模式下禁止摸牌，必须打出过回合类牌 |

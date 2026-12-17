@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dont Boom Me 局域网服务端管理面板</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- 登录遮罩 -->
+  <div id="login-view" class="login-overlay">
+    <div class="login-card">
+      <h1>Dont Boom Me 控制台</h1>
+      <p class="subtitle">局域网权威服务端 Web GUI</p>
+      <div class="form-group">
+        <label for="login-user">管理员账号</label>
+        <input id="login-user" type="text" value="admin" autocomplete="username" />
+      </div>
+      <div class="form-group">
+        <label for="login-pass">管理员密码</label>
+        <input id="login-pass" type="password" value="admin123" autocomplete="current-password" />
+      </div>
+      <button id="login-btn" class="btn btn-primary full-width">登录管理面板</button>
+      <p id="login-error" class="error-text"></p>
+    </div>
+  </div>
+
+  <!-- 主界面 -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div>
+        <h1 id="server-title">Dont Boom Me 局域网服务端</h1>
+        <div id="lan-ip-list" class="ip-badges"></div>
+      </div>
+      <div class="topbar-actions">
+        <span id="status-pill" class="pill pill-ok">运行中</span>
+        <button id="logout-btn" class="btn btn-secondary">退出登录</button>
+      </div>
+    </header>
+
+    <main class="grid-layout">
+      <!-- 概览统计 -->
+      <section class="card stats-row">
+        <div class="stat-box">
+          <div class="stat-label">当前在线人数</div>
+          <div id="stat-players" class="stat-value">0 / 50</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">活跃房间数</div>
+          <div id="stat-rooms" class="stat-value">0 / 10</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">WebSocket / HTTP 端口</div>
+          <div id="stat-http-port" class="stat-value">5000</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">UDP 局域网发现端口</div>
+          <div id="stat-udp-port" class="stat-value">5001</div>
+        </div>
+      </section>
+
+      <!-- 活跃房间列表 -->
+      <section class="card">
+        <div class="card-header">
+          <h2>活跃房间与牌堆状态</h2>
+          <button id="refresh-btn" class="btn btn-secondary btn-sm">立即刷新</button>
+        </div>
+        <div id="rooms-container" class="list-container">
+          <div class="empty-hint">暂无活跃房间</div>
+        </div>
+      </section>
+
+      <!-- 在线玩家列表 -->
+      <section class="card">
+        <div class="card-header">
+          <h2>在线玩家管理</h2>
+        </div>
+        <div id="players-container" class="list-container">
+          <div class="empty-hint">暂无在线玩家</div>
+        </div>
+      </section>
+
+      <!-- 实时对战日志控制台 -->
+      <section class="card span-2">
+        <div class="card-header">
+          <h2>实时对战日志控制台</h2>
+          <button id="clear-log-btn" class="btn btn-secondary btn-sm">清空视图</button>
+        </div>
+        <div id="log-console" class="log-console"></div>
+      </section>
+
+      <!-- 在线编辑 server_config.json -->
+      <section class="card span-2">
+        <div class="card-header">
+          <div>
+            <h2>server_config.json 在线配置与热重载</h2>
+            <p id="config-path" class="muted-text"></p>
+          </div>
+          <div class="header-btns">
+            <button id="reload-config-btn" class="btn btn-secondary btn-sm">从磁盘重载</button>
+            <button id="save-config-btn" class="btn btn-primary btn-sm">保存并热重载</button>
+          </div>
+        </div>
+
+        <div class="config-grid">
+          <div class="form-group">
+            <label>服务器名称</label>
+            <input id="cfg-serverName" type="text" />
+          </div>
+          <div class="form-group">
+            <label>HTTP / WS 端口（重启生效）</label>
+            <input id="cfg-httpPort" type="number" min="1024" max="65535" />
+          </div>
+          <div class="form-group">
+            <label>UDP 发现端口（重启生效）</label>
+            <input id="cfg-udpDiscoveryPort" type="number" min="1024" max="65535" />
+          </div>
+          <div class="form-group">
+            <label>最大在线人数</label>
+            <input id="cfg-maxPlayers" type="number" min="2" max="500" />
+          </div>
+          <div class="form-group">
+            <label>最大房间数</label>
+            <input id="cfg-maxRooms" type="number" min="1" max="100" />
+          </div>
+          <div class="form-group">
+            <label>单房间最大人数 (2~5)</label>
+            <input id="cfg-maxPlayersPerRoom" type="number" min="2" max="5" />
+          </div>
+          <div class="form-group">
+            <label>回合超时时间（秒）</label>
+            <input id="cfg-turnTimeoutSeconds" type="number" min="5" max="300" />
+          </div>
+          <div class="form-group">
+            <label>初始手牌数</label>
+            <input id="cfg-initialHandSize" type="number" min="2" max="10" />
+          </div>
+        </div>
+
+        <h3 class="sub-heading">牌库卡牌数量配置（当前总计：<span id="deck-total">56</span> 张）</h3>
+        <div id="deck-config-grid" class="deck-grid"></div>
+        <p id="config-feedback" class="feedback-text"></p>
+      </section>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

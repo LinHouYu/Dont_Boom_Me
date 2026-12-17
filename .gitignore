@@ -112,3 +112,10 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# .NET Server build outputs (keep Server csproj tracked)
+!Server/DontBoomMe.Server.csproj
+Server/bin/
+Server/obj/
+Server/publish/
+
