@@ -23,7 +23,7 @@ namespace DontBoomMe.Settings
 
         private Vector3 targetCamPos;
         private Quaternion targetCamRot;
-        private float targetCamFov = 42f;
+        private float targetCamFov = CameraModeSettings.DefaultFov;
         private bool hasTarget;
 
         private Vector3 firstPersonHandWorldPosition;

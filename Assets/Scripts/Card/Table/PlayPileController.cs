@@ -53,6 +53,7 @@ namespace DontBoomMe.Card.Table
 
             card.SetInteractable(false);
             card.transform.SetParent(transform, true);
+            card.transform.localScale = Vector3.one;
 
             if (!playedCards.Contains(card))
             {

@@ -42,14 +42,18 @@ namespace DontBoomMe.Settings
     [Serializable]
     public sealed class CameraModeSettings
     {
+        public const float DefaultFov = 35.6f;
+        public const float DefaultCameraHeight = 8.54f;
+        public const float DefaultCameraPitchX = 50.5f;
+
         [Tooltip("摄像机视野角度（FOV）")]
-        public float fov = 42f;
+        public float fov = DefaultFov;
 
         [Tooltip("摄像机世界坐标高度（Y 轴）")]
-        public float cameraHeight = 5.15f;
+        public float cameraHeight = DefaultCameraHeight;
 
         [Tooltip("摄像机俯仰角度（仅限 Rotation X 轴，单位：度）")]
-        public float cameraPitchX = 29f;
+        public float cameraPitchX = DefaultCameraPitchX;
 
         public CameraModeSettings()
         {
@@ -247,8 +251,16 @@ namespace DontBoomMe.Settings
     [Serializable]
     public sealed class GameSettingsData
     {
+        public const int CurrentPerspectiveDefaultsVersion = 2;
+
+        [Tooltip("视角默认参数版本号（用于旧版默认配置的自动迁移）")]
+        public int perspectiveDefaultsVersion = CurrentPerspectiveDefaultsVersion;
+
         [Tooltip("第一人称视角参数")]
-        public CameraModeSettings firstPerson = new CameraModeSettings(42f, 5.15f, 29f);
+        public CameraModeSettings firstPerson = new CameraModeSettings(
+            CameraModeSettings.DefaultFov,
+            CameraModeSettings.DefaultCameraHeight,
+            CameraModeSettings.DefaultCameraPitchX);
 
         [Tooltip("游戏内 HUD 显示与布局参数")]
         public HudDisplaySettings hud = HudDisplaySettings.CreateDefault();
@@ -260,7 +272,13 @@ namespace DontBoomMe.Settings
         {
             return new GameSettingsData
             {
-                firstPerson = firstPerson != null ? firstPerson.Clone() : new CameraModeSettings(42f, 5.15f, 29f),
+                perspectiveDefaultsVersion = perspectiveDefaultsVersion,
+                firstPerson = firstPerson != null
+                    ? firstPerson.Clone()
+                    : new CameraModeSettings(
+                        CameraModeSettings.DefaultFov,
+                        CameraModeSettings.DefaultCameraHeight,
+                        CameraModeSettings.DefaultCameraPitchX),
                 hud = hud != null ? hud.Clone() : HudDisplaySettings.CreateDefault(),
                 graphics = graphics != null ? graphics.Clone() : GraphicsSettingsData.CreateDefault()
             };
@@ -282,7 +300,11 @@ namespace DontBoomMe.Settings
         {
             return new GameSettingsData
             {
-                firstPerson = new CameraModeSettings(42f, 5.15f, 29f),
+                perspectiveDefaultsVersion = CurrentPerspectiveDefaultsVersion,
+                firstPerson = new CameraModeSettings(
+                    CameraModeSettings.DefaultFov,
+                    CameraModeSettings.DefaultCameraHeight,
+                    CameraModeSettings.DefaultCameraPitchX),
                 hud = HudDisplaySettings.CreateDefault(),
                 graphics = GraphicsSettingsData.CreateDefault()
             };

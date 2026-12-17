@@ -192,7 +192,8 @@ namespace DontBoomMe.Card.Table
                     targetRot,
                     playFlightDuration,
                     playArcHeight,
-                    () => playPile.RegisterPlayedCard(card));
+                    () => playPile.RegisterPlayedCard(card),
+                    playPile.transform.lossyScale);
             }
             else
             {

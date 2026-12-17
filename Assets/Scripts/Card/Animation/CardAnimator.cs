@@ -55,9 +55,11 @@ namespace DontBoomMe.Card.Animation
         // 抛物线飞行状态（发牌 / 出牌共用）
         private Vector3 flightStartWorldPos;
         private Quaternion flightStartWorldRot = Quaternion.identity;
+        private Vector3 flightStartWorldScale = Vector3.one;
         private Vector3 flightStartVisualScale = Vector3.one;
         private Vector3 flightEndWorldPos;
         private Quaternion flightEndWorldRot = Quaternion.identity;
+        private Vector3 flightEndWorldScale = Vector3.one;
         private float flightDuration = 0.4f;
         private float flightElapsed;
         private float flightArcHeight = 1.2f;
@@ -187,7 +189,8 @@ namespace DontBoomMe.Card.Animation
             Quaternion endWorldRot,
             float duration,
             float arcHeight,
-            Action onComplete = null)
+            Action onComplete = null,
+            Vector3? endWorldScale = null)
         {
             hasInitialized = true;
             isLifted = false;
@@ -211,9 +214,11 @@ namespace DontBoomMe.Card.Animation
             motionMode = MotionMode.PlayToWorld;
             flightStartWorldPos = startPos;
             flightStartWorldRot = startRot;
+            flightStartWorldScale = transform.localScale;
             flightStartVisualScale = startScale;
             flightEndWorldPos = endWorldPos;
             flightEndWorldRot = endWorldRot;
+            flightEndWorldScale = endWorldScale ?? flightStartWorldScale;
             flightDuration = Mathf.Max(0.05f, duration);
             flightElapsed = 0f;
             flightArcHeight = arcHeight;
@@ -325,6 +330,7 @@ namespace DontBoomMe.Card.Animation
 
             Quaternion rot = Quaternion.Slerp(flightStartWorldRot, flightEndWorldRot, easedT);
             transform.SetPositionAndRotation(pos, rot);
+            transform.localScale = Vector3.Lerp(flightStartWorldScale, flightEndWorldScale, easedT);
 
             if (visualRoot != null && visualRoot != transform)
             {
@@ -334,6 +340,7 @@ namespace DontBoomMe.Card.Animation
             if (rawT >= 1f)
             {
                 transform.SetPositionAndRotation(flightEndWorldPos, flightEndWorldRot);
+                transform.localScale = flightEndWorldScale;
                 if (visualRoot != null && visualRoot != transform)
                 {
                     visualRoot.localScale = baseVisualScale;

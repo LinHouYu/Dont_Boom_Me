@@ -18,9 +18,14 @@ namespace DontBoomMe.Settings
         [SerializeField] private string configFileName = "game_settings.json";
         [SerializeField] private CameraPerspectiveController perspectiveController;
 
+        private static readonly CameraModeSettings LegacyDefaultFirstPerson = new CameraModeSettings(42f, 5.15f, 29f);
+
         [Header("默认参数（可在 Inspector 中微调）")]
         [Tooltip("第一人称默认设置")]
-        [SerializeField] private CameraModeSettings defaultFirstPerson = new CameraModeSettings(42f, 5.15f, 29f);
+        [SerializeField] private CameraModeSettings defaultFirstPerson = new CameraModeSettings(
+            CameraModeSettings.DefaultFov,
+            CameraModeSettings.DefaultCameraHeight,
+            CameraModeSettings.DefaultCameraPitchX);
         [Tooltip("HUD 默认显示设置")]
         [SerializeField] private HudDisplaySettings defaultHud = new HudDisplaySettings();
         [Tooltip("画面默认设置（渲染比例 1.0、60 FPS、默认开启垂直同步）")]
@@ -92,7 +97,13 @@ namespace DontBoomMe.Settings
 
             return new GameSettingsData
             {
-                firstPerson = defaultFirstPerson != null ? defaultFirstPerson.Clone() : new CameraModeSettings(42f, 5.15f, 29f),
+                perspectiveDefaultsVersion = GameSettingsData.CurrentPerspectiveDefaultsVersion,
+                firstPerson = defaultFirstPerson != null
+                    ? defaultFirstPerson.Clone()
+                    : new CameraModeSettings(
+                        CameraModeSettings.DefaultFov,
+                        CameraModeSettings.DefaultCameraHeight,
+                        CameraModeSettings.DefaultCameraPitchX),
                 hud = defaultHud != null ? defaultHud.Clone() : HudDisplaySettings.CreateDefault(),
                 graphics = graphics
             };
@@ -129,10 +140,37 @@ namespace DontBoomMe.Settings
             }
             else
             {
-                loaded.firstPerson ??= defaultFirstPerson != null ? defaultFirstPerson.Clone() : new CameraModeSettings(42f, 5.15f, 29f);
+                bool needsSave = false;
+                if (loaded.perspectiveDefaultsVersion < GameSettingsData.CurrentPerspectiveDefaultsVersion)
+                {
+                    if (loaded.firstPerson == null || loaded.firstPerson.ApproximatelyEquals(LegacyDefaultFirstPerson, 0.05f))
+                    {
+                        loaded.firstPerson = defaultFirstPerson != null
+                            ? defaultFirstPerson.Clone()
+                            : new CameraModeSettings(
+                                CameraModeSettings.DefaultFov,
+                                CameraModeSettings.DefaultCameraHeight,
+                                CameraModeSettings.DefaultCameraPitchX);
+                    }
+
+                    loaded.perspectiveDefaultsVersion = GameSettingsData.CurrentPerspectiveDefaultsVersion;
+                    needsSave = true;
+                }
+
+                loaded.firstPerson ??= defaultFirstPerson != null
+                    ? defaultFirstPerson.Clone()
+                    : new CameraModeSettings(
+                        CameraModeSettings.DefaultFov,
+                        CameraModeSettings.DefaultCameraHeight,
+                        CameraModeSettings.DefaultCameraPitchX);
                 loaded.hud ??= defaultHud != null ? defaultHud.Clone() : HudDisplaySettings.CreateDefault();
                 loaded.graphics ??= defaultGraphics != null ? defaultGraphics.Clone() : GraphicsSettingsData.CreateDefault();
                 loaded.graphics.Sanitize();
+
+                if (needsSave)
+                {
+                    WriteToDisk(loaded);
+                }
             }
 
             savedSettings = loaded.Clone();

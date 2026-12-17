@@ -575,7 +575,10 @@ namespace DontBoomMe.UI
 
             suppressSliderEvents = true;
 
-            CameraModeSettings fp = draft.firstPerson ?? new CameraModeSettings(42f, 5.15f, 29f);
+            CameraModeSettings fp = draft.firstPerson ?? new CameraModeSettings(
+                CameraModeSettings.DefaultFov,
+                CameraModeSettings.DefaultCameraHeight,
+                CameraModeSettings.DefaultCameraPitchX);
             if (fovSlider != null)
             {
                 fovSlider.minValue = firstPersonFovRange.x;
