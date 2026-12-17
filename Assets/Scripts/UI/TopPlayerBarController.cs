@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.UI;
 using DontBoomMe.Network;
 
 namespace DontBoomMe.UI
@@ -37,6 +38,16 @@ namespace DontBoomMe.UI
         private bool _wasPreviewMode;
         private int _lastPreviewCount = -1;
         private int _lastPreviewSeat = -1;
+        private bool _isInspectionOverride;
+
+        private bool _isTargetSelecting;
+        private readonly HashSet<string> _validTargetIds = new();
+        private System.Action<string> _onTargetSelected;
+        private System.Action _onTargetCancelled;
+        private GameObject _targetPromptRoot;
+        private Text _targetPromptText;
+
+        public bool IsTargetSelecting => _isTargetSelecting;
 
         private void Awake()
         {
@@ -59,6 +70,11 @@ namespace DontBoomMe.UI
 
         private void Update()
         {
+            if (_isInspectionOverride)
+            {
+                return;
+            }
+
             bool isConnectedOnline = networkClient != null && networkClient.IsConnected && networkClient.LatestRoomPlayersSync != null;
             if (isConnectedOnline)
             {
@@ -235,6 +251,15 @@ namespace DontBoomMe.UI
                 bool isLocal = !string.IsNullOrEmpty(localPlayerId) && p.playerId == localPlayerId;
                 bool isTurn = _isGamePlaying && !string.IsNullOrEmpty(_currentTurnPlayerId) && p.playerId == _currentTurnPlayerId;
                 view.BindPlayerData(p, isLocal, isTurn, _isGamePlaying);
+
+                if (_isTargetSelecting)
+                {
+                    view.SetTargetSelectionState(true, _validTargetIds.Contains(p.playerId), HandleTargetAvatarClicked);
+                }
+                else
+                {
+                    view.SetTargetSelectionState(false, false, null);
+                }
             }
 
             var toRemove = new List<string>();
@@ -284,14 +309,243 @@ namespace DontBoomMe.UI
             RenderPlayerList(mockList, "preview_0");
         }
 
-        private void ClearAndHide()
+        /// <summary>
+        /// 进入顶部头像点选目标模式（甩锅 / 甩锅×2 / 索要 / 交换复用）。
+        /// </summary>
+        public void EnterTargetSelectionMode(
+            string cardDisplayName,
+            IEnumerable<string> validTargetIds,
+            System.Action<string> onTargetSelected,
+            System.Action onCancelled)
         {
+            _validTargetIds.Clear();
+            if (validTargetIds != null)
+            {
+                foreach (string id in validTargetIds)
+                {
+                    if (!string.IsNullOrEmpty(id))
+                    {
+                        _validTargetIds.Add(id);
+                    }
+                }
+            }
+
+            _isTargetSelecting = true;
+            _onTargetSelected = onTargetSelected;
+            _onTargetCancelled = onCancelled;
+
             foreach (var kvp in _itemsByPlayerId)
             {
                 if (kvp.Value != null)
                 {
-                    Destroy(kvp.Value.gameObject);
+                    kvp.Value.SetTargetSelectionState(true, _validTargetIds.Contains(kvp.Key), HandleTargetAvatarClicked);
                 }
+            }
+
+            EnsureTargetPromptBanner();
+            if (_targetPromptText != null)
+            {
+                _targetPromptText.text = $"打出【{cardDisplayName}】：请点击顶部高亮玩家头像选择目标";
+            }
+            if (_targetPromptRoot != null)
+            {
+                _targetPromptRoot.SetActive(true);
+            }
+        }
+
+        public void ExitTargetSelectionMode(bool invokeCancel = false)
+        {
+            if (!_isTargetSelecting)
+            {
+                return;
+            }
+
+            var cancelCb = _onTargetCancelled;
+            _isTargetSelecting = false;
+            _validTargetIds.Clear();
+            _onTargetSelected = null;
+            _onTargetCancelled = null;
+
+            foreach (var kvp in _itemsByPlayerId)
+            {
+                if (kvp.Value != null)
+                {
+                    kvp.Value.SetTargetSelectionState(false, false, null);
+                }
+            }
+
+            if (_targetPromptRoot != null)
+            {
+                _targetPromptRoot.SetActive(false);
+            }
+
+            if (invokeCancel)
+            {
+                cancelCb?.Invoke();
+            }
+        }
+
+        /// <summary>
+        /// 供自动截图自检工具直接设置 5 人（含 bot）高亮与选目标展示状态。
+        /// </summary>
+        public void SetInspectionState(
+            List<RoomPlayerSyncItemDto> players,
+            string localPlayerId,
+            string activeTurnPlayerId,
+            bool targetingMode = false,
+            string targetingCardName = "甩锅")
+        {
+            _isInspectionOverride = true;
+            _isGamePlaying = true;
+            _currentTurnPlayerId = activeTurnPlayerId ?? string.Empty;
+            RenderPlayerList(players, localPlayerId ?? string.Empty);
+
+            if (targetingMode)
+            {
+                var validTargets = new List<string>();
+                if (players != null)
+                {
+                    for (int i = 0; i < players.Count; i++)
+                    {
+                        var p = players[i];
+                        if (p != null && p.isAlive && !p.isSpectator && p.playerId != localPlayerId)
+                        {
+                            validTargets.Add(p.playerId);
+                        }
+                    }
+                }
+                EnterTargetSelectionMode(targetingCardName, validTargets, null, null);
+            }
+            else
+            {
+                ExitTargetSelectionMode(false);
+            }
+        }
+
+        public void ClearInspectionState()
+        {
+            _isInspectionOverride = false;
+            ExitTargetSelectionMode(false);
+            RefreshInitialState();
+        }
+
+        private void HandleTargetAvatarClicked(string targetPlayerId)
+        {
+            if (!_isTargetSelecting || !_validTargetIds.Contains(targetPlayerId))
+            {
+                return;
+            }
+
+            var cb = _onTargetSelected;
+            ExitTargetSelectionMode(false);
+            cb?.Invoke(targetPlayerId);
+        }
+
+        private void EnsureTargetPromptBanner()
+        {
+            if (_targetPromptRoot != null || barRoot == null)
+            {
+                return;
+            }
+
+            Transform parent = barRoot.transform.parent != null ? barRoot.transform.parent : barRoot.transform;
+            GameObject banner = new GameObject("目标选择提示", typeof(RectTransform), typeof(Image));
+            banner.transform.SetParent(parent, false);
+            RectTransform rt = banner.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 1f);
+            rt.anchorMax = new Vector2(0.5f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -196f);
+            rt.sizeDelta = new Vector2(680f, 54f);
+
+            Image bg = banner.GetComponent<Image>();
+            bg.color = new Color(0.11f, 0.08f, 0.06f, 0.90f);
+
+            Outline outline = banner.AddComponent<Outline>();
+            outline.effectColor = new Color(0.22f, 0.96f, 0.48f, 1f);
+            outline.effectDistance = new Vector2(2f, -2f);
+
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            if (font == null) font = Font.CreateDynamicFontFromOSFont("Microsoft YaHei", 24);
+
+            GameObject textObj = new GameObject("提示文本", typeof(RectTransform), typeof(Text));
+            textObj.transform.SetParent(banner.transform, false);
+            RectTransform textRt = textObj.GetComponent<RectTransform>();
+            textRt.anchorMin = new Vector2(0f, 0f);
+            textRt.anchorMax = new Vector2(1f, 1f);
+            textRt.offsetMin = new Vector2(20f, 4f);
+            textRt.offsetMax = new Vector2(-124f, -4f);
+
+            Text txt = textObj.GetComponent<Text>();
+            txt.font = font;
+            txt.fontSize = 23;
+            txt.fontStyle = FontStyle.Bold;
+            txt.alignment = TextAnchor.MiddleLeft;
+            txt.color = new Color(0.98f, 0.96f, 0.86f, 1f);
+
+            GameObject cancelObj = new GameObject("取消目标按钮", typeof(RectTransform), typeof(Image), typeof(Button));
+            cancelObj.transform.SetParent(banner.transform, false);
+            RectTransform cancelRt = cancelObj.GetComponent<RectTransform>();
+            cancelRt.anchorMin = new Vector2(1f, 0.5f);
+            cancelRt.anchorMax = new Vector2(1f, 0.5f);
+            cancelRt.pivot = new Vector2(1f, 0.5f);
+            cancelRt.anchoredPosition = new Vector2(-10f, 0f);
+            cancelRt.sizeDelta = new Vector2(104f, 38f);
+
+            Image cancelBg = cancelObj.GetComponent<Image>();
+            cancelBg.color = new Color(0.86f, 0.26f, 0.24f, 1f);
+            Button cancelBtn = cancelObj.GetComponent<Button>();
+            cancelBtn.targetGraphic = cancelBg;
+            cancelBtn.onClick.AddListener(() => ExitTargetSelectionMode(invokeCancel: true));
+
+            GameObject cancelLblObj = new GameObject("取消文本", typeof(RectTransform), typeof(Text));
+            cancelLblObj.transform.SetParent(cancelObj.transform, false);
+            RectTransform cancelLblRt = cancelLblObj.GetComponent<RectTransform>();
+            cancelLblRt.anchorMin = Vector2.zero;
+            cancelLblRt.anchorMax = Vector2.one;
+            cancelLblRt.offsetMin = Vector2.zero;
+            cancelLblRt.offsetMax = Vector2.zero;
+
+            Text cancelTxt = cancelLblObj.GetComponent<Text>();
+            cancelTxt.font = font;
+            cancelTxt.fontSize = 21;
+            cancelTxt.fontStyle = FontStyle.Bold;
+            cancelTxt.alignment = TextAnchor.MiddleCenter;
+            cancelTxt.color = Color.white;
+            cancelTxt.text = "取消";
+
+            _targetPromptRoot = banner;
+            _targetPromptText = txt;
+        }
+
+        private void ClearAndHide()
+        {
+            ExitTargetSelectionMode(false);
+            foreach (var kvp in _itemsByPlayerId)
+            {
+                if (kvp.Value != null)
+                {
+                    if (Application.isPlaying) Destroy(kvp.Value.gameObject);
+                    else DestroyImmediate(kvp.Value.gameObject);
+                }
+            }
+
+            // 清理 Edit Mode 自检残留的子节点
+            if (avatarContainer != null)
+            {
+                for (int i = avatarContainer.childCount - 1; i >= 0; i--)
+                {
+                    GameObject child = avatarContainer.GetChild(i).gameObject;
+                    if (Application.isPlaying) Destroy(child);
+                    else DestroyImmediate(child);
+                }
+            }
+
+            if (!Application.isPlaying && _targetPromptRoot != null)
+            {
+                DestroyImmediate(_targetPromptRoot);
+                _targetPromptRoot = null;
+                _targetPromptText = null;
             }
 
             _itemsByPlayerId.Clear();

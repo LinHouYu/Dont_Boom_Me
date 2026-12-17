@@ -6,6 +6,7 @@ using DontBoomMe.Card.Data;
 using DontBoomMe.Card.Layout;
 using DontBoomMe.Card.Table;
 using DontBoomMe.Core;
+using DontBoomMe.UI;
 
 namespace DontBoomMe.Card.Input
 {
@@ -23,6 +24,7 @@ namespace DontBoomMe.Card.Input
         [SerializeField] private HandLayoutController handLayout;
         [SerializeField] private CardGameSession gameSession;
         [SerializeField] private CardDealFlow cardDealFlow;
+        [SerializeField] private OnlineMatchController onlineMatchController;
 
         [Header("基础手势判定")]
         [Tooltip("按住卡牌进入 iPod 滑动选牌模式的长按阈值（秒）")]
@@ -81,6 +83,11 @@ namespace DontBoomMe.Card.Input
             if (cardDealFlow == null)
             {
                 cardDealFlow = FindAnyObjectByType<CardDealFlow>();
+            }
+
+            if (onlineMatchController == null)
+            {
+                onlineMatchController = FindAnyObjectByType<OnlineMatchController>();
             }
         }
 
@@ -263,7 +270,8 @@ namespace DontBoomMe.Card.Input
                 CardView cardToPlay = pressedCard;
                 cardToPlay.Animator?.ClearDragPreview();
 
-                if (cardDealFlow != null && cardDealFlow.PlayCardToTable(cardToPlay))
+                bool handledOnline = onlineMatchController != null && onlineMatchController.TryHandleOnlineCardPlay(cardToPlay);
+                if (handledOnline || (cardDealFlow != null && cardDealFlow.PlayCardToTable(cardToPlay)))
                 {
                     isDraggingToPlay = false;
                     isGestureConsumed = true;
@@ -294,10 +302,13 @@ namespace DontBoomMe.Card.Input
             }
             else if (pressedDeckPile != null)
             {
-                // 点击中央牌堆：松手时仍在牌堆上则顺滑摸 1 张牌
+                // 点击中央牌堆：松手时仍在牌堆上则顺滑摸 1 张牌（联机模式走权威摸牌指令）
                 if (RaycastDeckPile(screenPos) == pressedDeckPile)
                 {
-                    cardDealFlow?.TryDrawOneCard();
+                    if (onlineMatchController == null || !onlineMatchController.TryHandleOnlineDeckDraw())
+                    {
+                        cardDealFlow?.TryDrawOneCard();
+                    }
                 }
             }
             else

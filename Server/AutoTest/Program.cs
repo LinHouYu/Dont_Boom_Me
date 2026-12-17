@@ -9,7 +9,6 @@ namespace DontBoomMe.AutoTest;
 internal static class Program
 {
     private sealed record TestCheck(string Name, bool Passed, string Detail);
-
     private sealed record ReceivedPacket(string Type, long Seq, JsonElement Payload);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -22,302 +21,499 @@ internal static class Program
     {
         Console.OutputEncoding = Encoding.UTF8;
 
-        string? externalUrl = null;
-        int timeoutWaitCapSeconds = 12;
-        for (int i = 0; i < args.Length; i++)
-        {
-            if (args[i] == "--url" && i + 1 < args.Length)
-            {
-                externalUrl = args[++i];
-            }
-            else if (args[i] == "--timeout-cap" && i + 1 < args.Length && int.TryParse(args[++i], out int cap))
-            {
-                timeoutWaitCapSeconds = Math.Clamp(cap, 6, 65);
-            }
-        }
-
-        Process? spawnedServer = null;
-        string? tempServerDir = null;
-        string wsUrl = externalUrl ?? "ws://127.0.0.1:5088/ws";
         var checks = new List<TestCheck>();
+        var observedCardTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        Console.WriteLine("============================================================");
-        Console.WriteLine("  Dont Boom Me 服务端 3 人局域网联机自动化测试");
-        Console.WriteLine("============================================================");
+        Console.WriteLine("=====================================================================");
+        Console.WriteLine("  Dont Boom Me 全链路自动化联机自检 (1真人+4机器人 / 14张牌 / 死斗)");
+        Console.WriteLine("=====================================================================");
 
+        // ==================== Suite A + B: 标准 56 张牌 5 人局 + 超时验证 ====================
+        Process? serverA = null;
+        string? tempDirA = null;
         try
         {
-            if (string.IsNullOrWhiteSpace(externalUrl))
+            var defaultDeck = new Dictionary<string, int>
             {
-                (spawnedServer, tempServerDir) = await StartIsolatedTestServerAsync(5088, 5089, turnTimeoutSeconds: 5);
-                Console.WriteLine($"[环境] 已启动独立测试服务端: {wsUrl} (回合超时=5s)");
-            }
-            else
-            {
-                Console.WriteLine($"[环境] 连接外部服务端: {wsUrl}");
-            }
+                ["Bomb"] = 4, ["Defuse"] = 6, ["Prophecy"] = 4, ["SeeFuture"] = 5,
+                ["Skip"] = 7, ["Reverse"] = 5, ["PassTheBuck"] = 5, ["PassTheBuckX2"] = 3,
+                ["Shuffle"] = 4, ["DrawBottom"] = 4, ["Demand"] = 4, ["Swap"] = 3,
+                ["Revive"] = 1, ["Greed"] = 1
+            };
 
-            await using var p1 = await TestBotClient.ConnectAsync("测试甲", wsUrl);
-            await using var p2 = await TestBotClient.ConnectAsync("测试乙", wsUrl);
-            await using var p3 = await TestBotClient.ConnectAsync("测试丙", wsUrl);
+            (serverA, tempDirA) = await StartIsolatedTestServerAsync(
+                httpPort: 5088, udpPort: 5089,
+                turnTimeoutSeconds: 5,
+                maxPlayersPerRoom: 5,
+                initialHandSize: 5,
+                botThinkMinMs: 120, botThinkMaxMs: 220,
+                deckCounts: defaultDeck);
 
-            // 1. 玩家 1 握手成功
-            var w1 = await p1.HelloAsync("测试甲");
-            if (w1.Success)
-            {
-                Console.WriteLine($"[步骤1] 测试甲 握手成功: playerId={p1.PlayerId}");
-            }
-            else
-            {
-                throw new InvalidOperationException($"测试甲 握手失败: {w1.ErrorCode} {w1.ErrorMessage}");
-            }
+            string wsUrlA = "ws://127.0.0.1:5088/ws";
+            Console.WriteLine($"[Suite A] 已启动标准 56 张牌权威服务端: {wsUrlA}");
 
-            // 2. 重名拦截测试（第 4 个连接尝试使用相同昵称“测试甲”）
-            await using var dupClient = await TestBotClient.ConnectAsync("重名探测", wsUrl);
-            var dupResult = await dupClient.HelloAsync("测试甲");
-            bool dupBlocked = !dupResult.Success && string.Equals(dupResult.ErrorCode, "NICKNAME_TAKEN", StringComparison.OrdinalIgnoreCase);
-            checks.Add(new TestCheck(
-                "重名拦截检测",
-                dupBlocked,
-                dupBlocked
-                    ? $"正确拦截重名请求 (code={dupResult.ErrorCode}, msg={dupResult.ErrorMessage})"
-                    : $"未按预期拦截 (success={dupResult.Success}, code={dupResult.ErrorCode})"));
-
-            // 3. 玩家 2、3 握手
-            var w2 = await p2.HelloAsync("测试乙");
-            var w3 = await p3.HelloAsync("测试丙");
-            if (!w2.Success || !w3.Success)
+            await using var human = await TestClient.ConnectAsync("真人玩家", wsUrlA);
+            var helloRes = await human.HelloAsync("房主小明");
+            if (!helloRes.Success)
             {
-                throw new InvalidOperationException($"测试乙/测试丙握手失败: {w2.ErrorCode} / {w3.ErrorCode}");
+                throw new InvalidOperationException($"房主小明握手失败: {helloRes.ErrorCode} {helloRes.ErrorMessage}");
             }
 
-            // 4. 建房 + 加入 + 全员 RoomPlayersSync 验证
-            await p1.SendAsync("c2s_create_room", new { roomName = "自动化测试房" });
-            var p1RoomState = await p1.WaitForPacketAsync("s2c_room_state", TimeSpan.FromSeconds(5));
-            string roomId = p1RoomState.Payload.GetProperty("roomId").GetString() ?? string.Empty;
-            if (string.IsNullOrEmpty(roomId))
+            // 1. 重名拦截校验
+            await using var dup = await TestClient.ConnectAsync("重名探测", wsUrlA);
+            var dupRes = await dup.HelloAsync("房主小明");
+            bool dupBlocked = !dupRes.Success && string.Equals(dupRes.ErrorCode, "NICKNAME_TAKEN", StringComparison.OrdinalIgnoreCase);
+            checks.Add(new TestCheck("重名拦截校验", dupBlocked,
+                dupBlocked ? $"已正确拦截重名 ({dupRes.ErrorCode}: {dupRes.ErrorMessage})" : $"拦截失败 ({dupRes.ErrorCode})"));
+
+            // 2. 1 人建房直接开局 -> 验证自动补齐 4 名 (bot) 机器人
+            await human.SendAsync("c2s_create_room", new { roomName = "5人全链路自检房" });
+            await human.WaitForPacketAsync("s2c_room_state", TimeSpan.FromSeconds(5));
+            await human.SendAsync("c2s_start_game", new { });
+
+            var playersSync = await human.WaitForPacketAsync("RoomPlayersSync", TimeSpan.FromSeconds(5),
+                p => p.Payload.TryGetProperty("players", out var arr) && arr.GetArrayLength() == 5);
+            var playersArr = playersSync.Payload.GetProperty("players");
+            int botCount = 0;
+            var distinctNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var botNames = new List<string>();
+            foreach (var p in playersArr.EnumerateArray())
             {
-                throw new InvalidOperationException("创建房间后未获取到 roomId");
-            }
-
-            await p2.SendAsync("c2s_join_room", new { roomId });
-            await p3.SendAsync("c2s_join_room", new { roomId });
-
-            var sync1 = await p1.WaitForPacketAsync("RoomPlayersSync", TimeSpan.FromSeconds(5),
-                pkt => pkt.Payload.TryGetProperty("players", out var arr) && arr.GetArrayLength() == 3);
-            var sync2 = await p2.WaitForPacketAsync("RoomPlayersSync", TimeSpan.FromSeconds(5),
-                pkt => pkt.Payload.TryGetProperty("players", out var arr) && arr.GetArrayLength() == 3);
-            var sync3 = await p3.WaitForPacketAsync("RoomPlayersSync", TimeSpan.FromSeconds(5),
-                pkt => pkt.Payload.TryGetProperty("players", out var arr) && arr.GetArrayLength() == 3);
-
-            bool allThreeSynced = VerifyRoomPlayersSync(sync1.Payload, 3)
-                && VerifyRoomPlayersSync(sync2.Payload, 3)
-                && VerifyRoomPlayersSync(sync3.Payload, 3);
-            checks.Add(new TestCheck(
-                "全员玩家列表同步 (RoomPlayersSync)",
-                allThreeSynced,
-                allThreeSynced
-                    ? $"房间 {roomId} 内 3 名客户端全部同步到完整 3 人列表（含 seatIndex/avatarIndex/isAlive/isOnline）"
-                    : "部分客户端未同步到完整的 3 人列表"));
-
-            // 5. 准备并开局 + TurnStateSync 验证
-            await p2.SendAsync("c2s_set_ready", new { isReady = true });
-            await p3.SendAsync("c2s_set_ready", new { isReady = true });
-            await Task.Delay(200);
-            await p1.SendAsync("c2s_start_game", new { });
-
-            var turn1 = await p1.WaitForPacketAsync("TurnStateSync", TimeSpan.FromSeconds(5),
-                pkt => IsPlayingTurnSync(pkt.Payload));
-            var turn2 = await p2.WaitForPacketAsync("TurnStateSync", TimeSpan.FromSeconds(5),
-                pkt => IsPlayingTurnSync(pkt.Payload));
-            var turn3 = await p3.WaitForPacketAsync("TurnStateSync", TimeSpan.FromSeconds(5),
-                pkt => IsPlayingTurnSync(pkt.Payload));
-
-            string firstTurnPlayerId = turn1.Payload.GetProperty("currentPlayerId").GetString() ?? string.Empty;
-            float turnDuration = turn1.Payload.GetProperty("turnDuration").GetSingle();
-            float remainingSec = turn1.Payload.GetProperty("remainingSeconds").GetSingle();
-            bool turnSyncedAll = !string.IsNullOrEmpty(firstTurnPlayerId)
-                && firstTurnPlayerId == turn2.Payload.GetProperty("currentPlayerId").GetString()
-                && firstTurnPlayerId == turn3.Payload.GetProperty("currentPlayerId").GetString()
-                && turnDuration >= 5f
-                && remainingSec > 0f && remainingSec <= turnDuration + 0.5f;
-
-            checks.Add(new TestCheck(
-                "开局与回合权威状态同步 (TurnStateSync)",
-                turnSyncedAll,
-                turnSyncedAll
-                    ? $"全员同步首回合玩家 {firstTurnPlayerId}，turnDuration={turnDuration:F1}s，remaining={remainingSec:F1}s"
-                    : $"TurnStateSync 字段异常或三端不一致 (duration={turnDuration}, rem={remainingSec})"));
-
-            // 6. 主动摸牌推进回合切换
-            var bots = new[] { p1, p2, p3 };
-            var activeBot = bots.First(b => b.PlayerId == firstTurnPlayerId);
-            await activeBot.SendAsync("c2s_draw_card", new { });
-
-            // 若碰巧抽到炸弹进入 DefuseInsertBomb，立即插回牌堆顶以完成回合切换
-            await Task.Delay(250);
-            var latestSnapshot = activeBot.LatestRoomState;
-            if (latestSnapshot.HasValue &&
-                latestSnapshot.Value.TryGetProperty("pendingAction", out var pending) &&
-                pending.TryGetProperty("actionType", out var actionType) &&
-                string.Equals(actionType.GetString(), "DefuseInsertBomb", StringComparison.OrdinalIgnoreCase))
-            {
-                Console.WriteLine($"[步骤6] {activeBot.Label} 摸到炸弹，自动发送 c2s_defuse_insert 解除并插回牌堆");
-                await activeBot.SendAsync("c2s_defuse_insert", new { insertIndex = 0 });
-            }
-
-            var nextTurnPkt = await p1.WaitForPacketAsync("TurnStateSync", TimeSpan.FromSeconds(5),
-                pkt => IsPlayingTurnSync(pkt.Payload) &&
-                       !string.Equals(pkt.Payload.GetProperty("currentPlayerId").GetString(), firstTurnPlayerId, StringComparison.Ordinal));
-            string secondTurnPlayerId = nextTurnPkt.Payload.GetProperty("currentPlayerId").GetString() ?? string.Empty;
-            bool switchedCleanly = !string.IsNullOrEmpty(secondTurnPlayerId) && secondTurnPlayerId != firstTurnPlayerId;
-            checks.Add(new TestCheck(
-                "主动摸牌回合切换验证",
-                switchedCleanly,
-                switchedCleanly
-                    ? $"回合顺利从 {firstTurnPlayerId} 切换至 {secondTurnPlayerId}"
-                    : "回合未能按预期切换"));
-
-            // 7. 权威倒计时超时自动推进验证
-            int waitSeconds = Math.Clamp((int)Math.Ceiling(turnDuration) + 4, 7, timeoutWaitCapSeconds);
-            Console.WriteLine($"[步骤7] 等待服务端权威倒计时归零（预计 <= {turnDuration:F0}s，最长等待 {waitSeconds}s）...");
-            var sw = Stopwatch.StartNew();
-            var timeoutNextTurn = await p1.WaitForPacketAsync("TurnStateSync", TimeSpan.FromSeconds(waitSeconds),
-                pkt =>
+                string name = p.GetProperty("playerName").GetString() ?? "";
+                bool isBot = p.TryGetProperty("isBot", out var bProp) && bProp.GetBoolean();
+                distinctNames.Add(name);
+                if (isBot && name.EndsWith("(bot)", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!pkt.Payload.TryGetProperty("roomState", out var rs))
+                    botCount++;
+                    botNames.Add(name);
+                }
+            }
+
+            bool botsOk = botCount == 4 && distinctNames.Count == 5;
+            checks.Add(new TestCheck("1真人开局自动补齐4名(bot)与5人同步", botsOk,
+                botsOk ? $"成功补齐 4 名机器人：{string.Join("、", botNames)}" : $"botCount={botCount}, distinctNames={distinctNames.Count}"));
+
+            var firstTurnSync = await human.WaitForPacketAsync("TurnStateSync", TimeSpan.FromSeconds(5),
+                p => p.Payload.TryGetProperty("roomState", out var rs) && rs.GetString() == "Playing");
+            bool turnSyncOk = !string.IsNullOrEmpty(firstTurnSync.Payload.GetProperty("currentPlayerId").GetString())
+                && firstTurnSync.Payload.GetProperty("turnDuration").GetSingle() >= 5f;
+            checks.Add(new TestCheck("权威回合与引线倒计时同步 (TurnStateSync)", turnSyncOk,
+                $"首回合={firstTurnSync.Payload.GetProperty("currentPlayerName").GetString()}, duration={firstTurnSync.Payload.GetProperty("turnDuration").GetSingle():F1}s"));
+
+            // 3. 完整打完一整局 5 人对局（记录概率变化、事件与胜负结算）
+            var probSamples = new HashSet<string>();
+            bool sawSeeFuture = false;
+            bool sawProphecyReorder = false;
+            bool sawTargetedPass = false;
+            bool sawGameOver = false;
+            string winnerName = "";
+
+            var matchDeadline = DateTime.UtcNow.AddSeconds(75);
+            var nextProgressLog = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < matchDeadline)
+            {
+                while (human.TryDequeuePacket(out var pkt))
+                {
+                    if (pkt.Type == "s2c_see_future")
                     {
-                        return false;
+                        sawSeeFuture = true;
+                    }
+                    else if (pkt.Type == "s2c_error")
+                    {
+                        Console.WriteLine($"[Suite A][ERR] {pkt.Payload}");
+                    }
+                    else if (pkt.Type == "s2c_game_event")
+                    {
+                        string ct = pkt.Payload.TryGetProperty("cardType", out var ctEl) ? (ctEl.GetString() ?? "") : "";
+                        if (!string.IsNullOrEmpty(ct)) observedCardTypes.Add(ct);
+                        string evType = pkt.Payload.TryGetProperty("eventType", out var etEl) ? (etEl.GetString() ?? "") : "";
+                        string targetId = pkt.Payload.TryGetProperty("targetPlayerId", out var tgEl) ? (tgEl.GetString() ?? "") : "";
+                        if (evType == "CardPlayed" && (ct == "PassTheBuck" || ct == "PassTheBuckX2") && !string.IsNullOrEmpty(targetId))
+                        {
+                            sawTargetedPass = true;
+                        }
+                        if (evType == "CardPlayed" && ct == "Prophecy")
+                        {
+                            sawProphecyReorder = true;
+                        }
+                    }
+                    else if (pkt.Type == "GameOver")
+                    {
+                        sawGameOver = true;
+                        winnerName = pkt.Payload.TryGetProperty("winnerName", out var w) ? (w.GetString() ?? "") : "";
+                    }
+                }
+
+                if (sawGameOver) break;
+
+                if (human.LatestRoomState is { } snap)
+                {
+                    string state = snap.GetProperty("state").GetString() ?? "";
+                    if (state == "Finished")
+                    {
+                        await Task.Delay(150);
+                        continue;
                     }
 
-                    string stateStr = rs.GetString() ?? string.Empty;
-                    if (string.Equals(stateStr, "Finished", StringComparison.OrdinalIgnoreCase))
+                    int deckCount = snap.GetProperty("deckCount").GetInt32();
+                    int remBombs = snap.GetProperty("remainingBombs").GetInt32();
+                    if (deckCount > 0)
                     {
-                        return true;
+                        probSamples.Add($"{remBombs}/{deckCount}");
                     }
 
-                    if (!string.Equals(stateStr, "Playing", StringComparison.OrdinalIgnoreCase))
+                    foreach (var hc in snap.GetProperty("myHand").EnumerateArray())
                     {
-                        return false;
+                        string ct = hc.GetProperty("cardType").GetString() ?? "";
+                        if (!string.IsNullOrEmpty(ct)) observedCardTypes.Add(ct);
                     }
 
-                    string curId = pkt.Payload.GetProperty("currentPlayerId").GetString() ?? string.Empty;
-                    return !string.Equals(curId, secondTurnPlayerId, StringComparison.Ordinal);
-                });
-            sw.Stop();
+                    var pending = snap.GetProperty("pendingAction");
+                    string pendingType = pending.GetProperty("actionType").GetString() ?? "None";
+                    string pendingActor = pending.GetProperty("actorPlayerId").GetString() ?? "";
 
-            string afterTimeoutState = timeoutNextTurn.Payload.GetProperty("roomState").GetString() ?? string.Empty;
-            string thirdTurnPlayerId = timeoutNextTurn.Payload.TryGetProperty("currentPlayerId", out var pidEl)
-                ? (pidEl.GetString() ?? string.Empty)
-                : string.Empty;
+                    if (pendingType != "None" && pendingActor == human.PlayerId)
+                    {
+                        if (pendingType == "DefuseInsertBomb")
+                        {
+                            observedCardTypes.Add("Defuse");
+                            await human.SendAsync("c2s_defuse_insert", new { insertIndex = 0 });
+                            await Task.Delay(120);
+                        }
+                        else if (pendingType == "ProphecyReorder")
+                        {
+                            var ids = new List<string>();
+                            foreach (var pc in pending.GetProperty("previewCards").EnumerateArray())
+                            {
+                                ids.Add(pc.GetProperty("instanceId").GetString() ?? "");
+                            }
+                            ids.Reverse();
+                            await human.SendAsync("c2s_prophecy_reorder", new { orderedCardInstanceIds = ids });
+                            sawProphecyReorder = true;
+                            await Task.Delay(120);
+                        }
+                        else if (pendingType == "DemandGiveCard")
+                        {
+                            var hand = snap.GetProperty("myHand");
+                            if (hand.GetArrayLength() > 0)
+                            {
+                                string giveId = hand[0].GetProperty("instanceId").GetString() ?? "";
+                                await human.SendAsync("c2s_demand_give", new { cardInstanceId = giveId });
+                                await Task.Delay(120);
+                            }
+                        }
+                    }
+                    else if (pendingType == "None" && snap.GetProperty("currentTurnPlayerId").GetString() == human.PlayerId)
+                    {
+                        bool isDeathmatch = snap.GetProperty("isDeathmatch").GetBoolean();
+                        await PlayHumanAutoTurnAsync(human, snap, isDeathmatch);
+                        await Task.Delay(140);
+                    }
+                }
 
-            bool timeoutWorked = string.Equals(afterTimeoutState, "Finished", StringComparison.OrdinalIgnoreCase)
-                || (!string.IsNullOrEmpty(thirdTurnPlayerId) && thirdTurnPlayerId != secondTurnPlayerId);
+                if (DateTime.UtcNow >= nextProgressLog && human.LatestRoomState is { } dbg)
+                {
+                    nextProgressLog = DateTime.UtcNow.AddSeconds(3);
+                    Console.WriteLine($"[Suite A][进度] state={dbg.GetProperty("state").GetString()} deck={dbg.GetProperty("deckCount").GetInt32()} bombs={dbg.GetProperty("remainingBombs").GetInt32()} alive={dbg.GetProperty("alivePlayerCount").GetInt32()} turn={dbg.GetProperty("currentTurnPlayerId").GetString()} pending={dbg.GetProperty("pendingAction").GetProperty("actionType").GetString()}");
+                }
 
-            checks.Add(new TestCheck(
-                "服务端权威倒计时超时处理",
-                timeoutWorked,
-                timeoutWorked
-                    ? $"耗时 {sw.Elapsed.TotalSeconds:F1}s 自动触发超时，状态={afterTimeoutState}，新回合玩家={thirdTurnPlayerId}"
-                    : "倒计时结束后未收到超时推进广播"));
-        }
-        catch (Exception ex)
-        {
-            checks.Add(new TestCheck("执行过程异常", false, ex.Message));
+                await Task.Delay(80);
+            }
+
+            Console.WriteLine($"[Suite A] 结束循环: sawGameOver={sawGameOver}, winner={winnerName}, wsOpen={human.IsOpen}");
+
+            checks.Add(new TestCheck("5人完整对局打完并产生唯一胜者 (GameOver)", sawGameOver && !string.IsNullOrEmpty(winnerName),
+                sawGameOver ? $"对局顺利完结！胜者：{winnerName}" : "75s 内未收到 GameOver"));
+
+            checks.Add(new TestCheck("炸弹概率随牌堆消耗动态变化", probSamples.Count >= 3,
+                $"捕获到 {probSamples.Count} 组不同的 (剩余炸弹/剩余牌数) 样本: {string.Join(", ", probSamples.Take(6))}"));
+
+            // 4. 回合超时权威验证（新开一局并故意挂机等待超时）
+            await human.SendAsync("c2s_leave_room", new { });
+            await Task.Delay(150);
+            await human.SendAsync("c2s_create_room", new { roomName = "超时验证房" });
+            await human.WaitForPacketAsync("s2c_room_state", TimeSpan.FromSeconds(5));
+            await human.SendAsync("c2s_start_game", new { });
+
+            bool sawTimeout = false;
+            var timeoutDeadline = DateTime.UtcNow.AddSeconds(25);
+            while (DateTime.UtcNow < timeoutDeadline && !sawTimeout)
+            {
+                while (human.TryDequeuePacket(out var pkt))
+                {
+                    if (pkt.Type == "s2c_game_event" &&
+                        pkt.Payload.TryGetProperty("eventType", out var et) &&
+                        et.GetString() == "TurnTimeout")
+                    {
+                        sawTimeout = true;
+                    }
+                }
+                // 真人故意不操作，等轮到真人后 5 秒超时
+                await Task.Delay(120);
+            }
+            checks.Add(new TestCheck("服务端权威回合超时自动处理 (TurnTimeout)", sawTimeout,
+                sawTimeout ? "真人挂机超过 5s 后服务端准确触发 TurnTimeout 并自动推进回合" : "未在规定时间内触发 TurnTimeout"));
+
+            Console.WriteLine($"[Suite A] 完成。期间观察到 透视={sawSeeFuture}, 预言重排={sawProphecyReorder}, 指定甩锅={sawTargetedPass}");
         }
         finally
         {
-            if (spawnedServer != null)
+            StopProcessSafely(serverA, tempDirA);
+        }
+
+        // ==================== Suite C: 14张牌定向全覆盖 + 复活移雷 + 0雷残局死斗 ====================
+        Process? serverC = null;
+        string? tempDirC = null;
+        try
+        {
+            // 定向牌库：1 炸弹 + 0 拆除 + 6 复活 + 8 过回合牌，initialHandSize=7（2人共发完全部14张非炸弹牌，确保双方均手握复活+过回合牌，牌堆唯一1张就是炸弹！）
+            var deathmatchDeck = new Dictionary<string, int>
             {
-                try
+                ["Bomb"] = 1,
+                ["Defuse"] = 0,
+                ["Revive"] = 6,
+                ["Prophecy"] = 0,
+                ["SeeFuture"] = 0,
+                ["Skip"] = 4,
+                ["Reverse"] = 2,
+                ["PassTheBuck"] = 1,
+                ["PassTheBuckX2"] = 1,
+                ["Shuffle"] = 0,
+                ["DrawBottom"] = 0,
+                ["Demand"] = 0,
+                ["Swap"] = 0,
+                ["Greed"] = 0
+            };
+
+            (serverC, tempDirC) = await StartIsolatedTestServerAsync(
+                httpPort: 5090, udpPort: 5091,
+                turnTimeoutSeconds: 6,
+                maxPlayersPerRoom: 2,
+                initialHandSize: 7,
+                botThinkMinMs: 120, botThinkMaxMs: 180,
+                deckCounts: deathmatchDeck);
+
+            string wsUrlC = "ws://127.0.0.1:5090/ws";
+            Console.WriteLine($"[Suite C] 已启动定向 14 牌 & 残局死斗测试服: {wsUrlC}");
+
+            await using var tester = await TestClient.ConnectAsync("死斗测试员", wsUrlC);
+            await tester.HelloAsync("死斗测试员");
+            await tester.SendAsync("c2s_create_room", new { roomName = "死斗与复活验证房" });
+            await tester.WaitForPacketAsync("s2c_room_state", TimeSpan.FromSeconds(5));
+            await tester.SendAsync("c2s_start_game", new { });
+
+            bool sawRevive = false;
+            bool sawDeathmatch = false;
+            bool sawDeathmatchNoDrawBlocked = false;
+            bool sawDeathmatchGameOver = false;
+            bool triedDrawInDeathmatch = false;
+
+            var deadlineC = DateTime.UtcNow.AddSeconds(45);
+            while (DateTime.UtcNow < deadlineC && !sawDeathmatchGameOver)
+            {
+                while (tester.TryDequeuePacket(out var pkt))
                 {
-                    if (!spawnedServer.HasExited)
+                    if (pkt.Type == "s2c_game_event")
                     {
-                        spawnedServer.Kill(entireProcessTree: true);
-                        spawnedServer.WaitForExit(3000);
+                        string evType = pkt.Payload.TryGetProperty("eventType", out var et) ? (et.GetString() ?? "") : "";
+                        string ct = pkt.Payload.TryGetProperty("cardType", out var c) ? (c.GetString() ?? "") : "";
+                        if (!string.IsNullOrEmpty(ct)) observedCardTypes.Add(ct);
+                        if (evType == "BombRevived") sawRevive = true;
+                        if (evType == "DeathmatchStarted") sawDeathmatch = true;
+                    }
+                    else if (pkt.Type == "s2c_error")
+                    {
+                        string code = pkt.Payload.TryGetProperty("code", out var cd) ? (cd.GetString() ?? "") : "";
+                        if (code == "DEATHMATCH_NO_DRAW") sawDeathmatchNoDrawBlocked = true;
+                    }
+                    else if (pkt.Type == "GameOver")
+                    {
+                        sawDeathmatchGameOver = true;
                     }
                 }
-                catch
+
+                if (sawDeathmatchGameOver) break;
+
+                if (tester.LatestRoomState is { } snap)
                 {
-                    // 忽略清理异常
+                    foreach (var hc in snap.GetProperty("myHand").EnumerateArray())
+                    {
+                        string ct = hc.GetProperty("cardType").GetString() ?? "";
+                        if (!string.IsNullOrEmpty(ct)) observedCardTypes.Add(ct);
+                    }
+
+                    if (snap.GetProperty("isDeathmatch").GetBoolean())
+                    {
+                        sawDeathmatch = true;
+                    }
+
+                    var pending = snap.GetProperty("pendingAction");
+                    string pType = pending.GetProperty("actionType").GetString() ?? "None";
+                    string pActor = pending.GetProperty("actorPlayerId").GetString() ?? "";
+
+                    if (pType == "ProphecyReorder" && pActor == tester.PlayerId)
+                    {
+                        var ids = new List<string>();
+                        foreach (var pc in pending.GetProperty("previewCards").EnumerateArray())
+                            ids.Add(pc.GetProperty("instanceId").GetString() ?? "");
+                        await tester.SendAsync("c2s_prophecy_reorder", new { orderedCardInstanceIds = ids });
+                        await Task.Delay(120);
+                    }
+                    else if (pType == "DemandGiveCard" && pActor == tester.PlayerId)
+                    {
+                        var hand = snap.GetProperty("myHand");
+                        if (hand.GetArrayLength() > 0)
+                        {
+                            await tester.SendAsync("c2s_demand_give", new { cardInstanceId = hand[0].GetProperty("instanceId").GetString() ?? "" });
+                            await Task.Delay(120);
+                        }
+                    }
+                    else if (pType == "None" && snap.GetProperty("currentTurnPlayerId").GetString() == tester.PlayerId)
+                    {
+                        bool dm = snap.GetProperty("isDeathmatch").GetBoolean();
+                        if (dm && !triedDrawInDeathmatch)
+                        {
+                            triedDrawInDeathmatch = true;
+                            await tester.SendAsync("c2s_draw_card", new { });
+                            await Task.Delay(150);
+                        }
+
+                        // 在非死斗期优先快速摸牌触发炸弹+复活；进入死斗后打过回合牌直至决出胜负
+                        if (!dm)
+                        {
+                            await tester.SendAsync("c2s_draw_card", new { });
+                        }
+                        else
+                        {
+                            await PlayHumanAutoTurnAsync(tester, snap, isDeathmatch: true);
+                        }
+                        await Task.Delay(140);
+                    }
                 }
-                spawnedServer.Dispose();
+
+                await Task.Delay(80);
             }
 
-            if (!string.IsNullOrEmpty(tempServerDir) && Directory.Exists(tempServerDir))
-            {
-                try
-                {
-                    Directory.Delete(tempServerDir, recursive: true);
-                }
-                catch
-                {
-                    // 忽略临时目录清理异常
-                }
-            }
+            checks.Add(new TestCheck("【复活】触发并永久移出炸弹 -> 自动进入残局死斗", sawRevive && sawDeathmatch,
+                $"sawRevive={sawRevive}, sawDeathmatch={sawDeathmatch}"));
+            checks.Add(new TestCheck("残局死斗禁止摸牌拦截 & 决出唯一胜者", sawDeathmatchGameOver && (!triedDrawInDeathmatch || sawDeathmatchNoDrawBlocked),
+                $"noDrawBlocked={sawDeathmatchNoDrawBlocked}, gameOver={sawDeathmatchGameOver}"));
+        }
+        finally
+        {
+            StopProcessSafely(serverC, tempDirC);
         }
 
+        string[] all14 =
+        {
+            "Bomb", "Defuse", "Prophecy", "SeeFuture", "Skip", "Reverse",
+            "PassTheBuck", "PassTheBuckX2", "Shuffle", "DrawBottom", "Demand", "Swap", "Revive", "Greed"
+        };
+        var missing = all14.Where(c => !observedCardTypes.Contains(c)).ToList();
+        checks.Add(new TestCheck("14 张卡牌类型全覆盖校验", missing.Count == 0,
+            missing.Count == 0
+                ? $"全部 14 种卡牌均已覆盖：{string.Join(", ", all14)}"
+                : $"缺失未观测卡牌 ({missing.Count})：{string.Join(", ", missing)}"));
+
+        // 输出最终测试报告
         Console.WriteLine();
-        Console.WriteLine("==================== 自动化测试报告 ====================");
-        int passCount = 0;
-        foreach (var check in checks)
+        Console.WriteLine("======================== 自动化测试报告 ========================");
+        int passed = 0;
+        foreach (var c in checks)
         {
-            string tag = check.Passed ? "[PASS]" : "[FAIL]";
-            if (check.Passed)
-            {
-                passCount++;
-            }
-            Console.WriteLine($"{tag} {check.Name}");
-            Console.WriteLine($"       -> {check.Detail}");
+            string tag = c.Passed ? "[PASS]" : "[FAIL]";
+            if (c.Passed) passed++;
+            Console.WriteLine($"{tag} {c.Name}");
+            Console.WriteLine($"       -> {c.Detail}");
         }
-        Console.WriteLine("--------------------------------------------------------");
-        Console.WriteLine($"总计: {passCount}/{checks.Count} 项通过");
-        Console.WriteLine("========================================================");
+        Console.WriteLine("================================================================");
+        Console.WriteLine($"总计: {passed}/{checks.Count} 项通过");
 
-        return passCount == checks.Count && checks.Count > 0 ? 0 : 1;
+        return passed == checks.Count ? 0 : 1;
     }
 
-    private static bool VerifyRoomPlayersSync(JsonElement payload, int expectedCount)
+    private static async Task PlayHumanAutoTurnAsync(TestClient human, JsonElement snap, bool isDeathmatch)
     {
-        if (!payload.TryGetProperty("players", out var players) || players.GetArrayLength() != expectedCount)
+        var hand = snap.GetProperty("myHand");
+        var aliveOpponents = new List<(string Id, int HandCount)>();
+        foreach (var p in snap.GetProperty("players").EnumerateArray())
         {
-            return false;
-        }
-
-        foreach (var p in players.EnumerateArray())
-        {
-            bool hasId = p.TryGetProperty("playerId", out var id) && !string.IsNullOrEmpty(id.GetString());
-            bool hasName = p.TryGetProperty("playerName", out var name) && !string.IsNullOrEmpty(name.GetString());
-            bool hasSeat = p.TryGetProperty("seatIndex", out _);
-            bool hasAvatar = p.TryGetProperty("avatarIndex", out _);
-            bool hasOnline = p.TryGetProperty("isOnline", out var online) && online.GetBoolean();
-            if (!hasId || !hasName || !hasSeat || !hasAvatar || !hasOnline)
+            string id = p.GetProperty("playerId").GetString() ?? "";
+            bool alive = p.GetProperty("isAlive").GetBoolean();
+            bool spec = p.GetProperty("isSpectator").GetBoolean();
+            int hc = p.GetProperty("handCount").GetInt32();
+            if (alive && !spec && id != human.PlayerId)
             {
-                return false;
+                aliveOpponents.Add((id, hc));
             }
         }
 
-        return true;
-    }
+        if (isDeathmatch)
+        {
+            foreach (var c in hand.EnumerateArray())
+            {
+                string ct = c.GetProperty("cardType").GetString() ?? "";
+                if (ct is "Skip" or "Reverse" or "PassTheBuck" or "PassTheBuckX2")
+                {
+                    string target = (ct is "PassTheBuck" or "PassTheBuckX2") && aliveOpponents.Count > 0
+                        ? aliveOpponents[0].Id
+                        : "";
+                    await human.SendAsync("c2s_play_card", new { cardInstanceId = c.GetProperty("instanceId").GetString(), targetPlayerId = target });
+                    return;
+                }
+            }
+            // 无过回合牌可出，等待超时判负
+            await Task.Delay(300);
+            return;
+        }
 
-    private static bool IsPlayingTurnSync(JsonElement payload)
-    {
-        return payload.TryGetProperty("roomState", out var rs)
-            && string.Equals(rs.GetString(), "Playing", StringComparison.OrdinalIgnoreCase)
-            && payload.TryGetProperty("currentPlayerId", out var pid)
-            && !string.IsNullOrEmpty(pid.GetString());
+        // 优先主动打出各类功能牌以充分覆盖 14 张牌协议
+        string[] preferredOrder =
+        {
+            "Greed", "Prophecy", "SeeFuture", "PassTheBuckX2", "PassTheBuck",
+            "Demand", "Swap", "DrawBottom", "Reverse", "Skip", "Shuffle"
+        };
+
+        int deckCount = snap.GetProperty("deckCount").GetInt32();
+        foreach (string pref in preferredOrder)
+        {
+            foreach (var c in hand.EnumerateArray())
+            {
+                string ct = c.GetProperty("cardType").GetString() ?? "";
+                if (ct != pref) continue;
+                if (ct == "Demand" && !aliveOpponents.Any(o => o.HandCount > 0)) continue;
+                if (ct is "Swap" or "PassTheBuck" or "PassTheBuckX2" && aliveOpponents.Count == 0) continue;
+                if (ct is "Prophecy" or "SeeFuture" or "DrawBottom" or "Greed" && deckCount == 0) continue;
+
+                string target = ct switch
+                {
+                    "Demand" => aliveOpponents.First(o => o.HandCount > 0).Id,
+                    "Swap" or "PassTheBuck" or "PassTheBuckX2" => aliveOpponents[0].Id,
+                    _ => ""
+                };
+
+                await human.SendAsync("c2s_play_card", new { cardInstanceId = c.GetProperty("instanceId").GetString(), targetPlayerId = target });
+                return;
+            }
+        }
+
+        await human.SendAsync("c2s_draw_card", new { });
     }
 
     private static async Task<(Process ServerProcess, string TempDir)> StartIsolatedTestServerAsync(
         int httpPort,
         int udpPort,
-        int turnTimeoutSeconds)
+        int turnTimeoutSeconds,
+        int maxPlayersPerRoom,
+        int initialHandSize,
+        int botThinkMinMs,
+        int botThinkMaxMs,
+        Dictionary<string, int> deckCounts)
     {
         string serverProjectDir = ResolveServerProjectDirectory();
         string tempDir = Path.Combine(Path.GetTempPath(), $"dbm_autotest_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
 
-        // 先编译服务端输出到独立临时目录，避免影响正式目录的 server_config.json
         var buildPsi = new ProcessStartInfo("dotnet", $"build \"{Path.Combine(serverProjectDir, "DontBoomMe.Server.csproj")}\" -c Release -o \"{tempDir}\" --nologo -v q")
         {
             RedirectStandardOutput = true,
@@ -336,22 +532,28 @@ internal static class Program
             }
         }
 
-        // 写入测试专用 server_config.json（独立端口 + 5秒短回合便于快速验证超时）
         var testConfig = new
         {
-            serverName = "Dont Boom Me 自动化测试服",
+            serverName = "Dont Boom Me 全自动测试服",
             httpPort,
             udpDiscoveryPort = udpPort,
             udpBeaconIntervalSeconds = 10,
             maxPlayers = 20,
             maxRooms = 5,
-            maxPlayersPerRoom = 5,
+            maxPlayersPerRoom,
             adminUsername = "admin",
             adminPassword = "testpassword",
             turnTimeoutSeconds,
             pendingActionTimeoutSeconds = 5,
-            initialHandSize = 5
+            initialHandSize,
+            autoFillBots = true,
+            botThinkDelayMinMs = botThinkMinMs,
+            botThinkDelayMaxMs = botThinkMaxMs,
+            seeFutureLookCount = 3,
+            seeFutureFromBottom = false,
+            deckCounts
         };
+
         await File.WriteAllTextAsync(
             Path.Combine(tempDir, "server_config.json"),
             JsonSerializer.Serialize(testConfig, new JsonSerializerOptions { WriteIndented = true }));
@@ -366,18 +568,21 @@ internal static class Program
             CreateNoWindow = true
         };
         var proc = Process.Start(runPsi) ?? throw new InvalidOperationException("无法启动测试服务端进程");
+        // 异步排空子进程标准输出与错误流，防止 Windows 4KB 管道缓冲区写满导致服务端 Console.WriteLine 阻塞
+        proc.OutputDataReceived += (_, _) => { };
+        proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrEmpty(e.Data)) Console.WriteLine($"[ServerErr] {e.Data}"); };
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
 
-        // 轮询等待端口就绪
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(1) };
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < deadline)
+        using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(500) };
+        var startDeadline = DateTime.UtcNow.AddSeconds(12);
+        while (DateTime.UtcNow < startDeadline)
         {
             if (proc.HasExited)
             {
                 string err = await proc.StandardError.ReadToEndAsync();
-                throw new InvalidOperationException($"测试服务端提前退出: {err}");
+                throw new InvalidOperationException($"服务端意外退出: {err}");
             }
-
             try
             {
                 var resp = await http.GetAsync($"http://127.0.0.1:{httpPort}/");
@@ -388,9 +593,8 @@ internal static class Program
             }
             catch
             {
-                // 尚未监听完成
+                // 等待端口就绪
             }
-
             await Task.Delay(150);
         }
 
@@ -403,48 +607,52 @@ internal static class Program
         while (dir != null)
         {
             string candidate = Path.Combine(dir.FullName, "DontBoomMe.Server.csproj");
-            if (File.Exists(candidate))
-            {
-                return dir.FullName;
-            }
-
-            string serverSub = Path.Combine(dir.FullName, "Server", "DontBoomMe.Server.csproj");
-            if (File.Exists(serverSub))
-            {
-                return Path.Combine(dir.FullName, "Server");
-            }
-
+            if (File.Exists(candidate)) return dir.FullName;
+            string sub = Path.Combine(dir.FullName, "Server", "DontBoomMe.Server.csproj");
+            if (File.Exists(sub)) return Path.Combine(dir.FullName, "Server");
             dir = dir.Parent;
         }
-
-        throw new DirectoryNotFoundException("未找到 DontBoomMe.Server.csproj，请在仓库目录内运行。");
+        throw new DirectoryNotFoundException("未找到 Server/DontBoomMe.Server.csproj");
     }
 
-    private sealed class TestBotClient : IAsyncDisposable
+    private static void StopProcessSafely(Process? proc, string? tempDir)
+    {
+        if (proc != null)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            proc.Dispose();
+        }
+        if (!string.IsNullOrEmpty(tempDir) && Directory.Exists(tempDir))
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class TestClient : IAsyncDisposable
     {
         private readonly ClientWebSocket _ws = new();
         private readonly CancellationTokenSource _cts = new();
         private readonly ConcurrentQueue<ReceivedPacket> _inbox = new();
         private readonly SemaphoreSlim _signal = new(0);
-        private Task? _receiveLoop;
         private long _seq;
+        private Task? _receiveLoop;
 
         public string Label { get; }
         public string PlayerId { get; private set; } = string.Empty;
         public JsonElement? LatestRoomState { get; private set; }
+        public bool IsOpen => _ws.State == WebSocketState.Open;
 
-        private TestBotClient(string label)
+        private TestClient(string label) => Label = label;
+
+        public static async Task<TestClient> ConnectAsync(string label, string wsUrl)
         {
-            Label = label;
+            var client = new TestClient(label);
+            await client._ws.ConnectAsync(new Uri(wsUrl), client._cts.Token);
+            client._receiveLoop = Task.Run(client.ReceiveLoopAsync);
+            return client;
         }
 
-        public static async Task<TestBotClient> ConnectAsync(string label, string wsUrl)
-        {
-            var bot = new TestBotClient(label);
-            await bot._ws.ConnectAsync(new Uri(wsUrl), bot._cts.Token);
-            bot._receiveLoop = Task.Run(bot.ReceiveLoopAsync);
-            return bot;
-        }
+        public bool TryDequeuePacket(out ReceivedPacket pkt) => _inbox.TryDequeue(out pkt!);
 
         public async Task<(bool Success, string ErrorCode, string ErrorMessage)> HelloAsync(string nickname)
         {
@@ -455,9 +663,8 @@ internal static class Program
                 PlayerId = pkt.Payload.GetProperty("playerId").GetString() ?? string.Empty;
                 return (true, string.Empty, string.Empty);
             }
-
-            string code = pkt.Payload.TryGetProperty("code", out var c) ? (c.GetString() ?? string.Empty) : string.Empty;
-            string msg = pkt.Payload.TryGetProperty("message", out var m) ? (m.GetString() ?? string.Empty) : string.Empty;
+            string code = pkt.Payload.TryGetProperty("code", out var c) ? (c.GetString() ?? "") : "";
+            string msg = pkt.Payload.TryGetProperty("message", out var m) ? (m.GetString() ?? "") : "";
             return (false, code, msg);
         }
 
@@ -472,45 +679,29 @@ internal static class Program
                 payload
             }, JsonOptions);
 
-            byte[] bytes = Encoding.UTF8.GetBytes(json);
-            await _ws.SendAsync(bytes, WebSocketMessageType.Text, true, _cts.Token);
+            await _ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, _cts.Token);
         }
 
-        public Task<ReceivedPacket> WaitForPacketAsync(
-            string expectedType,
-            TimeSpan timeout,
-            Func<ReceivedPacket, bool>? predicate = null)
-        {
-            return WaitForAnyAsync(new[] { expectedType }, timeout, predicate);
-        }
+        public Task<ReceivedPacket> WaitForPacketAsync(string expectedType, TimeSpan timeout, Func<ReceivedPacket, bool>? predicate = null)
+            => WaitForAnyAsync(new[] { expectedType }, timeout, predicate);
 
-        private async Task<ReceivedPacket> WaitForAnyAsync(
-            string[] expectedTypes,
-            TimeSpan timeout,
-            Func<ReceivedPacket, bool>? predicate = null)
+        private async Task<ReceivedPacket> WaitForAnyAsync(string[] expectedTypes, TimeSpan timeout, Func<ReceivedPacket, bool>? predicate = null)
         {
             var deadline = DateTime.UtcNow + timeout;
             while (DateTime.UtcNow < deadline)
             {
                 while (_inbox.TryDequeue(out var pkt))
                 {
-                    if (expectedTypes.Contains(pkt.Type, StringComparer.Ordinal) &&
-                        (predicate == null || predicate(pkt)))
+                    if (expectedTypes.Contains(pkt.Type, StringComparer.Ordinal) && (predicate == null || predicate(pkt)))
                     {
                         return pkt;
                     }
                 }
-
-                var remaining = deadline - DateTime.UtcNow;
-                if (remaining <= TimeSpan.Zero)
-                {
-                    break;
-                }
-
-                await _signal.WaitAsync(remaining, _cts.Token);
+                var rem = deadline - DateTime.UtcNow;
+                if (rem <= TimeSpan.Zero) break;
+                await _signal.WaitAsync(rem, _cts.Token);
             }
-
-            throw new TimeoutException($"[{Label}] 等待消息 [{string.Join("/", expectedTypes)}] 超时 ({timeout.TotalSeconds:F1}s)");
+            throw new TimeoutException($"[{Label}] 等待 [{string.Join("/", expectedTypes)}] 超时");
         }
 
         private async Task ReceiveLoopAsync()
@@ -521,43 +712,29 @@ internal static class Program
                 while (_ws.State == WebSocketState.Open && !_cts.IsCancellationRequested)
                 {
                     using var ms = new MemoryStream();
-                    WebSocketReceiveResult result;
+                    WebSocketReceiveResult res;
                     do
                     {
-                        result = await _ws.ReceiveAsync(buffer, _cts.Token);
-                        if (result.MessageType == WebSocketMessageType.Close)
-                        {
-                            return;
-                        }
-                        ms.Write(buffer, 0, result.Count);
-                    }
-                    while (!result.EndOfMessage);
+                        res = await _ws.ReceiveAsync(buffer, _cts.Token);
+                        if (res.MessageType == WebSocketMessageType.Close) return;
+                        ms.Write(buffer, 0, res.Count);
+                    } while (!res.EndOfMessage);
 
-                    if (result.MessageType != WebSocketMessageType.Text)
-                    {
-                        continue;
-                    }
+                    if (res.MessageType != WebSocketMessageType.Text) continue;
 
-                    string text = Encoding.UTF8.GetString(ms.ToArray());
-                    using var doc = JsonDocument.Parse(text);
+                    using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(ms.ToArray()));
                     var root = doc.RootElement;
-                    string type = root.TryGetProperty("type", out var t) ? (t.GetString() ?? string.Empty) : string.Empty;
+                    string type = root.TryGetProperty("type", out var t) ? (t.GetString() ?? "") : "";
                     long seq = root.TryGetProperty("seq", out var s) && s.TryGetInt64(out var sVal) ? sVal : 0;
                     JsonElement payload = root.TryGetProperty("payload", out var p) ? p.Clone() : default;
 
-                    if (type == "s2c_room_state")
-                    {
-                        LatestRoomState = payload;
-                    }
+                    if (type == "s2c_room_state") LatestRoomState = payload;
 
                     _inbox.Enqueue(new ReceivedPacket(type, seq, payload));
                     _signal.Release();
                 }
             }
-            catch
-            {
-                // 连接关闭或取消
-            }
+            catch { }
         }
 
         public async ValueTask DisposeAsync()
@@ -565,25 +742,11 @@ internal static class Program
             _cts.Cancel();
             if (_ws.State == WebSocketState.Open)
             {
-                try
-                {
-                    await _ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "test done", CancellationToken.None);
-                }
-                catch
-                {
-                    // 忽略关闭异常
-                }
+                try { await _ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None); } catch { }
             }
             if (_receiveLoop != null)
             {
-                try
-                {
-                    await _receiveLoop;
-                }
-                catch
-                {
-                    // 忽略
-                }
+                try { await _receiveLoop; } catch { }
             }
             _ws.Dispose();
             _signal.Dispose();

@@ -146,7 +146,7 @@ namespace DontBoomMe.UI
         /// <summary>
         /// 供自动化视觉自检工具调用：强制锁定在指定进度并立即应用红/蓝火焰参数与粒子预热。
         /// </summary>
-        public void SetInspectionState(float normalizedProgress, string promptLabel, float simulateWarmupSeconds = 1.4f)
+        public void SetInspectionState(float normalizedProgress, string promptLabel, float simulateWarmupSeconds = 1.4f, bool isSuddenDeath = false)
         {
             EnsureRuntimeMaterials();
             CacheBaseLayout();
@@ -155,9 +155,9 @@ namespace DontBoomMe.UI
             _isRunning = true;
             _turnDuration = 30f;
             _remainingSeconds = Mathf.Clamp01(normalizedProgress) * _turnDuration;
-            _isSuddenDeath = false;
+            _isSuddenDeath = isSuddenDeath;
             _isLocalPlayerTurn = true;
-            _currentActorName = "自检模式";
+            _currentActorName = isSuddenDeath ? "残局死斗" : "自检模式";
 
             if (timerRoot != null && timerRoot != gameObject && !timerRoot.activeSelf)
             {
@@ -171,7 +171,7 @@ namespace DontBoomMe.UI
             }
 
             float threshold = vfxConfig != null ? vfxConfig.criticalThreshold : 0.30f;
-            _criticalBlend = normalizedProgress <= threshold ? 1f : 0f;
+            _criticalBlend = (isSuddenDeath || normalizedProgress <= threshold) ? 1f : 0f;
             _gradientInitialized = false;
 
             UpdateVisuals(10f);
@@ -449,7 +449,7 @@ namespace DontBoomMe.UI
         {
             float ratio = CurrentRatio;
             float threshold = vfxConfig != null ? vfxConfig.criticalThreshold : 0.30f;
-            bool isCritical = ratio <= threshold;
+            bool isCritical = _isSuddenDeath || ratio <= threshold;
 
             float blendSpeed = vfxConfig != null ? vfxConfig.stateTransitionSpeed : 8f;
             float targetBlend = isCritical ? 1f : 0f;

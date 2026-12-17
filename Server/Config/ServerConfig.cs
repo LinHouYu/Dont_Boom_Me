@@ -25,9 +25,47 @@ public sealed class ServerConfig
     public int InitialHandSize { get; set; } = 5;
 
     /// <summary>
+    /// 开局人数不足 MaxPlayersPerRoom 时是否自动补齐 (bot) 机器人。
+    /// </summary>
+    public bool AutoFillBots { get; set; } = true;
+
+    /// <summary>
+    /// 机器人思考延迟最小值（毫秒）。
+    /// </summary>
+    public int BotThinkDelayMinMs { get; set; } = 1000;
+
+    /// <summary>
+    /// 机器人思考延迟最大值（毫秒）。
+    /// </summary>
+    public int BotThinkDelayMaxMs { get; set; } = 1800;
+
+    /// <summary>
+    /// 机器人随机名字池（生成时服务端会自动拼接 "(bot)" 后缀并去重）。
+    /// </summary>
+    public List<string> BotNamePool { get; set; } = CreateDefaultBotNamePool();
+
+    /// <summary>
+    /// 【透视】默认查看牌数（默认 3 张）。
+    /// </summary>
+    public int SeeFutureLookCount { get; set; } = 3;
+
+    /// <summary>
+    /// 【透视】是否默认查看牌堆底部（false=查看牌堆顶，true=查看牌堆底）。
+    /// </summary>
+    public bool SeeFutureFromBottom { get; set; } = false;
+
+    /// <summary>
     /// 默认 56 张牌库配置（键名与 Protocol.md 中的 CardType 一致）。
     /// </summary>
     public Dictionary<string, int> DeckCounts { get; set; } = CreateDefaultDeckCounts();
+
+    public static List<string> CreateDefaultBotNamePool()
+    {
+        return new List<string>
+        {
+            "阿哲", "团子", "橘猫", "小七", "豆包", "可乐", "布丁", "大白", "芒果", "奶酪", "花生", "年糕"
+        };
+    }
 
     public static Dictionary<string, int> CreateDefaultDeckCounts()
     {
@@ -64,6 +102,26 @@ public sealed class ServerConfig
         TurnTimeoutSeconds = Math.Clamp(TurnTimeoutSeconds, 5, 300);
         PendingActionTimeoutSeconds = Math.Clamp(PendingActionTimeoutSeconds, 5, 180);
         InitialHandSize = Math.Clamp(InitialHandSize, 2, 10);
+        BotThinkDelayMinMs = Math.Clamp(BotThinkDelayMinMs, 100, 10000);
+        BotThinkDelayMaxMs = Math.Clamp(BotThinkDelayMaxMs, BotThinkDelayMinMs, 15000);
+        SeeFutureLookCount = Math.Clamp(SeeFutureLookCount, 1, 5);
+
+        if (BotNamePool is null || BotNamePool.Count == 0)
+        {
+            BotNamePool = CreateDefaultBotNamePool();
+        }
+        else
+        {
+            BotNamePool = BotNamePool
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Select(n => n.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (BotNamePool.Count == 0)
+            {
+                BotNamePool = CreateDefaultBotNamePool();
+            }
+        }
 
         var defaults = CreateDefaultDeckCounts();
         DeckCounts ??= new Dictionary<string, int>();

@@ -43,6 +43,7 @@ namespace DontBoomMe.UI
 
         [Header("回合高亮与状态配色（可在 Inspector 微调）")]
         [SerializeField] private Color turnHighlightColor = new Color(1.00f, 0.86f, 0.22f, 1f);
+        [SerializeField] private Color targetSelectColor = new Color(0.22f, 0.96f, 0.48f, 1f);
         [SerializeField] private Color normalFrameColor = new Color(0.24f, 0.16f, 0.10f, 1f);
         [SerializeField] private Color selfNamePillColor = new Color(0.22f, 0.66f, 0.96f, 1f);
         [SerializeField] private Color normalNamePillColor = new Color(0.99f, 0.96f, 0.88f, 1f);
@@ -61,6 +62,10 @@ namespace DontBoomMe.UI
         private bool _isActiveTurn;
         private bool _isAlive = true;
         private bool _isOnline = true;
+        private bool _isTargetSelecting;
+        private bool _isValidTarget;
+        private System.Action<string> _onTargetClicked;
+        private Button _clickButton;
         private float _currentScale = 1f;
         private float _glowAlpha;
 
@@ -72,6 +77,107 @@ namespace DontBoomMe.UI
             {
                 rootRect = transform as RectTransform;
             }
+
+            EnsureClickButton();
+        }
+
+        private void EnsureClickButton()
+        {
+            if (_clickButton != null)
+            {
+                return;
+            }
+
+            _clickButton = GetComponent<Button>();
+            if (_clickButton == null)
+            {
+                _clickButton = gameObject.AddComponent<Button>();
+                _clickButton.transition = Selectable.Transition.None;
+            }
+
+            if (_clickButton.targetGraphic == null && avatarFrameImage != null)
+            {
+                _clickButton.targetGraphic = avatarFrameImage;
+            }
+
+            _clickButton.onClick.RemoveListener(HandleAvatarClicked);
+            _clickButton.onClick.AddListener(HandleAvatarClicked);
+            _clickButton.interactable = false;
+        }
+
+        private void HandleAvatarClicked()
+        {
+            if (_isTargetSelecting && _isValidTarget && !string.IsNullOrEmpty(PlayerId))
+            {
+                _onTargetClicked?.Invoke(PlayerId);
+            }
+        }
+
+        /// <summary>
+        /// 进入/退出顶部头像选目标模式（供甩锅 / 甩锅×2 / 索要 / 交换复用）。
+        /// </summary>
+        public void SetTargetSelectionState(bool isSelecting, bool isValidTarget, System.Action<string> onClicked)
+        {
+            EnsureClickButton();
+            _isTargetSelecting = isSelecting;
+            _isValidTarget = isSelecting && isValidTarget;
+            _onTargetClicked = _isValidTarget ? onClicked : null;
+
+            if (_clickButton != null)
+            {
+                _clickButton.interactable = _isValidTarget;
+            }
+
+            if (avatarFrameImage != null)
+            {
+                if (_isValidTarget)
+                {
+                    avatarFrameImage.color = targetSelectColor;
+                }
+                else
+                {
+                    avatarFrameImage.color = _isActiveTurn ? turnHighlightColor : (_isAlive ? normalFrameColor : eliminatedTintColor);
+                }
+            }
+
+            if (itemCanvasGroup != null)
+            {
+                if (_isTargetSelecting)
+                {
+                    itemCanvasGroup.alpha = _isValidTarget ? 1f : 0.42f;
+                }
+                else
+                {
+                    itemCanvasGroup.alpha = !_isAlive ? eliminatedAlpha : (!_isOnline ? offlineAlpha : 1f);
+                }
+            }
+
+            if (statusOverlayObject != null && statusOverlayText != null)
+            {
+                if (_isValidTarget)
+                {
+                    statusOverlayObject.SetActive(true);
+                    statusOverlayText.text = "点选目标";
+                }
+                else if (!_isTargetSelecting)
+                {
+                    // 退出选目标态时恢复原有状态角标
+                    if (!_isAlive)
+                    {
+                        statusOverlayObject.SetActive(true);
+                        statusOverlayText.text = "已淘汰";
+                    }
+                    else if (!_isOnline)
+                    {
+                        statusOverlayObject.SetActive(true);
+                        statusOverlayText.text = "断线";
+                    }
+                    else
+                    {
+                        statusOverlayObject.SetActive(false);
+                    }
+                }
+            }
         }
 
         private void Update()
@@ -80,7 +186,13 @@ namespace DontBoomMe.UI
             float targetScale = 1f;
             float targetGlowAlpha = 0f;
 
-            if (_isActiveTurn && _isAlive)
+            if (_isValidTarget)
+            {
+                float pulse = Mathf.Sin(Time.unscaledTime * breathingSpeed * 1.9f) * (breathingAmplitude * 1.35f);
+                targetScale = activeTurnScale + 0.04f + pulse;
+                targetGlowAlpha = 0.80f + 0.20f * Mathf.Sin(Time.unscaledTime * breathingSpeed * 2.2f);
+            }
+            else if (_isActiveTurn && _isAlive)
             {
                 float breath = Mathf.Sin(Time.unscaledTime * breathingSpeed) * breathingAmplitude;
                 targetScale = activeTurnScale + breath;
@@ -106,7 +218,7 @@ namespace DontBoomMe.UI
 
                 if (shouldShow)
                 {
-                    Color glowColor = turnHighlightColor;
+                    Color glowColor = _isValidTarget ? targetSelectColor : turnHighlightColor;
                     glowColor.a = Mathf.Clamp01(_glowAlpha);
                     turnGlowImage.color = glowColor;
                 }

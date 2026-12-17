@@ -212,18 +212,26 @@ namespace DontBoomMe.UI
 
             if (percentText != null)
             {
-                int pct = Mathf.RoundToInt(_targetProbability * 100f);
-                percentText.text = $"{pct}%";
-                percentText.color = _isDeathmatch
-                    ? deathmatchTextColor
-                    : (_targetProbability >= highRiskThreshold ? new Color(1f, 0.86f, 0.34f, 1f) : normalPercentColor);
+                if (_isDeathmatch)
+                {
+                    percentText.text = "死斗";
+                    percentText.color = deathmatchTextColor;
+                }
+                else
+                {
+                    int pct = Mathf.RoundToInt(_targetProbability * 100f);
+                    percentText.text = $"{pct}%";
+                    percentText.color = _targetProbability >= highRiskThreshold
+                        ? new Color(1f, 0.86f, 0.34f, 1f)
+                        : normalPercentColor;
+                }
             }
 
             if (ratioBadgeText != null)
             {
                 ratioBadgeText.text = _isDeathmatch
-                    ? "无炸弹"
-                    : $"{_currentBombs}/{_currentDeckCount}";
+                    ? "仅拼过回合牌"
+                    : $"剩{_currentBombs}雷/{_currentDeckCount}张";
             }
         }
 
@@ -231,32 +239,42 @@ namespace DontBoomMe.UI
         {
             if (dangerSliceImage != null)
             {
-                dangerSliceImage.fillAmount = Mathf.Clamp01(prob);
-
-                Color sliceColor;
-                if (prob < 0.12f)
+                if (_isDeathmatch)
                 {
-                    sliceColor = lowRiskSliceColor;
-                }
-                else if (prob < highRiskThreshold)
-                {
-                    float t = Mathf.InverseLerp(0.12f, highRiskThreshold, prob);
-                    sliceColor = Color.Lerp(lowRiskSliceColor, midRiskSliceColor, t);
+                    dangerSliceImage.fillAmount = 1f;
+                    float flash = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * highRiskPulseSpeed * 1.3f);
+                    dangerSliceImage.color = Color.Lerp(new Color(0.10f, 0.52f, 0.92f, 1f), new Color(0.86f, 0.14f, 0.24f, 1f), flash);
                 }
                 else
                 {
-                    float t = Mathf.InverseLerp(highRiskThreshold, 0.65f, prob);
-                    sliceColor = Color.Lerp(midRiskSliceColor, highRiskSliceColor, t);
-                }
+                    dangerSliceImage.fillAmount = Mathf.Clamp01(prob);
 
-                dangerSliceImage.color = sliceColor;
+                    Color sliceColor;
+                    if (prob < 0.12f)
+                    {
+                        sliceColor = lowRiskSliceColor;
+                    }
+                    else if (prob < highRiskThreshold)
+                    {
+                        float t = Mathf.InverseLerp(0.12f, highRiskThreshold, prob);
+                        sliceColor = Color.Lerp(lowRiskSliceColor, midRiskSliceColor, t);
+                    }
+                    else
+                    {
+                        float t = Mathf.InverseLerp(highRiskThreshold, 0.65f, prob);
+                        sliceColor = Color.Lerp(midRiskSliceColor, highRiskSliceColor, t);
+                    }
+
+                    dangerSliceImage.color = sliceColor;
+                }
             }
 
             if (pieVisualRoot != null)
             {
-                if (!_isDeathmatch && prob >= highRiskThreshold)
+                if (_isDeathmatch || prob >= highRiskThreshold)
                 {
-                    float pulse = 1f + Mathf.Sin(Time.unscaledTime * highRiskPulseSpeed) * highRiskPulseScale;
+                    float speedMul = _isDeathmatch ? 1.35f : 1f;
+                    float pulse = 1f + Mathf.Sin(Time.unscaledTime * highRiskPulseSpeed * speedMul) * highRiskPulseScale;
                     pieVisualRoot.localScale = new Vector3(pulse, pulse, 1f);
                 }
                 else

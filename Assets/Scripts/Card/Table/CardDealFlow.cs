@@ -65,6 +65,9 @@ namespace DontBoomMe.Card.Table
         public bool IsDealingOpeningHand => openingDealRoutine != null;
         public int OfflineRemainingDeckCount => offlineRemainingDeckCount;
         public int OfflineRemainingBombCount => offlineRemainingBombCount;
+        public IReadOnlyList<CardDataSO> CardPool => cardPool;
+        public DeckPileController DeckPile => deckPile;
+        public PlayPileController PlayPile => playPile;
         public event System.Action<int, int> OnOfflineDeckStateChanged;
 
         private void Awake()
@@ -112,6 +115,18 @@ namespace DontBoomMe.Card.Table
 
             ResetOfflineDeckCounts();
             openingDealRoutine = StartCoroutine(OpeningDealCoroutine());
+        }
+
+        /// <summary>
+        /// 取消当前单机开局发牌协程（进入联机对局时调用，避免与服务端手牌同步冲突）。
+        /// </summary>
+        public void CancelOpeningDeal()
+        {
+            if (openingDealRoutine != null)
+            {
+                StopCoroutine(openingDealRoutine);
+                openingDealRoutine = null;
+            }
         }
 
         /// <summary>

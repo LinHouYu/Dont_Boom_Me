@@ -118,6 +118,7 @@ public sealed class PlayerPublicStateDto
     public bool IsAlive { get; set; }
     public bool IsSpectator { get; set; }
     public bool IsConnected { get; set; }
+    public bool IsBot { get; set; }
     public int HandCount { get; set; }
 }
 
@@ -131,6 +132,7 @@ public sealed class RoomPlayerSyncItemDto
     public bool IsAlive { get; set; }
     public bool IsOnline { get; set; }
     public bool IsSpectator { get; set; }
+    public bool IsBot { get; set; }
 }
 
 public sealed class RoomPlayersSyncDto
@@ -150,6 +152,16 @@ public sealed class TurnStateSyncDto
     public float RemainingSeconds { get; set; }
     public bool IsSuddenDeath { get; set; }
     public int TurnsRemaining { get; set; }
+}
+
+public sealed class GameOverDto
+{
+    public string RoomId { get; set; } = string.Empty;
+    public string WinnerPlayerId { get; set; } = string.Empty;
+    public string WinnerName { get; set; } = string.Empty;
+    public bool WinnerIsBot { get; set; }
+    public bool IsDeathmatch { get; set; }
+    public string Summary { get; set; } = string.Empty;
 }
 
 public sealed class RoomStateSnapshotDto

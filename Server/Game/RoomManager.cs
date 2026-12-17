@@ -240,10 +240,17 @@ public sealed class RoomManager
 
         foreach (var room in _rooms.Values)
         {
-            var result = room.CheckTimeout(nowMs, cfg);
-            if (result is not null)
+            var timeoutResult = room.CheckTimeout(nowMs, cfg);
+            if (timeoutResult is not null)
             {
-                await DispatchRoomResultAsync(room, result);
+                await DispatchRoomResultAsync(room, timeoutResult);
+                continue;
+            }
+
+            var botResult = room.TickBotAction(nowMs, cfg);
+            if (botResult is not null && botResult.Success)
+            {
+                await DispatchRoomResultAsync(room, botResult);
             }
         }
     }
@@ -590,7 +597,11 @@ public sealed class RoomManager
             _playersById.TryGetValue(seeFuture.PlayerId, out var viewer) &&
             viewer.Session is { IsOpen: true })
         {
-            await viewer.Session.SendAsync("s2c_see_future", new { cards = seeFuture.Cards });
+            await viewer.Session.SendAsync("s2c_see_future", new
+            {
+                fromBottom = seeFuture.FromBottom,
+                cards = seeFuture.Cards
+            });
         }
 
         if (result.Events is not null)
@@ -602,6 +613,22 @@ public sealed class RoomManager
         }
 
         await BroadcastRoomStateAsync(room);
+
+        if (result.GameOver is not null)
+        {
+            await BroadcastGameOverAsync(room, result.GameOver);
+        }
+    }
+
+    private async Task BroadcastGameOverAsync(GameRoom room, GameOverDto gameOver)
+    {
+        foreach (var pid in room.GetAllPlayerIds())
+        {
+            if (_playersById.TryGetValue(pid, out var p) && p.Session is { IsOpen: true })
+            {
+                await p.Session.SendAsync("GameOver", gameOver);
+            }
+        }
     }
 
     private async Task BroadcastEventAsync(GameRoom room, GameEventNotice ev)
@@ -685,7 +712,14 @@ public sealed class RoomTimeoutWorker : BackgroundService
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken))
         {
-            await _roomManager.TickTimeoutsAsync();
+            try
+            {
+                await _roomManager.TickTimeoutsAsync();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[RoomTimeoutWorker] 巡检异常: {ex.Message}");
+            }
         }
     }
 }

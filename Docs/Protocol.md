@@ -73,11 +73,11 @@
 | `Bomb` | 炸弹 | `12_爆炸` | 4 | 抽到即爆；有拆除则进入拆弹，无拆除但有复活则自动复活并移出炸弹，否则淘汰 |
 | `Defuse` | 拆除 | `01_拆除` | 6 | 抽到炸弹时自动消耗，玩家自选位置（0=牌顶 ~ N=牌底）将炸弹插回牌堆 |
 | `Prophecy` | 预言 | `05_预言` | 4 | 查看牌堆顶最多 3 张牌，并自由重排其顺序 |
-| `SeeFuture` | 透视 | `04_透视` | 5 | 仅查看牌堆顶最多 3 张牌（不改变顺序） |
+| `SeeFuture` | 透视 | `04_透视` | 5 | 仅查看牌堆顶（或配置为牌堆底）最多 `seeFutureLookCount`（默认 3）张牌，不改变顺序 |
 | `Skip` | 跳过 | `06_跳过` | 7 | **过回合类**：结束当前 1 个回合（不摸牌） |
 | `Reverse` | 转向 | `07_转向` | 5 | **过回合类**：反转行动顺序并结束当前 1 个回合（2 人局等同跳过） |
-| `PassTheBuck` | 甩锅 | `10_甩锅` | 5 | **过回合类**：结束己方回合，将己方剩余回合数 +1 转移给下家 |
-| `PassTheBuckX2` | 甩锅x2 | `11_甩锅x2` | 3 | **过回合类**：结束己方回合，将己方剩余回合数 +2 转移给下家 |
+| `PassTheBuck` | 甩锅 | `10_甩锅` | 5 | **过回合类**：结束己方回合，指定任意一名其他存活玩家（未传则默认下家），将己方剩余回合数 +1 转移给目标玩家 |
+| `PassTheBuckX2` | 甩锅x2 | `11_甩锅x2` | 3 | **过回合类**：结束己方回合，指定任意一名其他存活玩家（未传则默认下家），将己方剩余回合数 +2 转移给目标玩家 |
 | `Shuffle` | 洗牌 | `02_洗牌` | 4 | 立即随机洗混牌堆 |
 | `DrawBottom` | 抽底 | `03_抽底` | 4 | 从牌堆最底部抽 1 张牌来代替正常摸牌结束回合 |
 | `Demand` | 索要 | `08_索要` | 4 | 指定一名存活且有手牌的玩家，由对方自选 1 张手牌交给自己 |
@@ -150,10 +150,11 @@
 | `c2s_quick_join` | C->S | `{}` 一步直达默认大厅房间：优先加入等待中且未满的房间；若无等待房间且存在进行中房间，则以观战身份加入；若无任何房间则自动创建默认房间 |
 | `c2s_leave_room` | C->S | `{}` 离开当前房间 |
 | `c2s_set_ready` | C->S | `{ "isReady": true }` 准备/取消准备 |
-| `c2s_start_game` | C->S | `{}` 房主发起开局（需人数 `>= 2` 且全员准备） |
+| `c2s_start_game` | C->S | `{}` 房主发起开局（开启 `autoFillBots=true` 时允许 1 名真人房主直接开局并自动补齐带 `(bot)` 后缀的机器人至 `maxPlayersPerRoom` 人；关闭时需至少 2 名真人且全员准备） |
 | `s2c_room_state` | S->C | 广播房间完整快照（见 5.3） |
 | `RoomPlayersSync` | S->C | 广播房间全员玩家状态列表（见 5.3.1） |
 | `TurnStateSync` | S->C | 广播权威回合与倒计时状态（见 5.3.2） |
+| `GameOver` | S->C | 广播对局胜负结算信息（见 5.3.3） |
 | `s2c_kicked` | S->C | `{ "reason": "管理员移出房间" }` |
 
 ---
@@ -199,6 +200,7 @@
         "isAlive": true,
         "isSpectator": false,
         "isConnected": true,
+        "isBot": false,
         "handCount": 5
       }
     ],
@@ -236,21 +238,23 @@
         "handCount": 5,
         "isAlive": true,
         "isOnline": true,
-        "isSpectator": false
+        "isSpectator": false,
+        "isBot": false
       }
     ]
   }
 }
 ```
 
-- `playerId` (`string`)：玩家唯一 ID。
-- `playerName` (`string`)：玩家昵称。
+- `playerId` (`string`)：玩家唯一 ID（机器人为 `bot_xxxx`）。
+- `playerName` (`string`)：玩家昵称（机器人强制带 `(bot)` 后缀，如 `阿哲(bot)`、`团子(bot)`）。
 - `seatIndex` (`int`)：座位序号（从 `0` 开始按加入/座位顺序排列）。
 - `avatarIndex` (`int`)：默认头像/配色索引（服务端在玩家加入房间时分配并保持稳定，范围 `0~7` 循环）。
 - `handCount` (`int`)：当前剩余手牌数量。
 - `isAlive` (`bool`)：是否存活（淘汰后为 `false`，客户端头像自动置灰）。
-- `isOnline` (`bool`)：当前 WebSocket 是否在线（断线保留座位期间为 `false`）。
+- `isOnline` (`bool`)：当前 WebSocket 是否在线（断线保留座位期间为 `false`，机器人恒为 `true`）。
 - `isSpectator` (`bool`)：是否为观战者（中途加入或非参战位）。
+- `isBot` (`bool`)：是否为服务端补位机器人。
 
 #### 5.3.2 权威回合与倒计时同步（`TurnStateSync`）
 
@@ -280,6 +284,24 @@
 - `turnsRemaining` (`int`)：当前玩家仍需连续执行的回合次数（甩锅叠加时 `>= 2`）。
 - **超时权威判定**：服务端后台定时巡检（`RoomTimeoutWorker`），当倒计时归零时自动执行超时逻辑——常规模式自动摸牌，残局死斗模式直接判负淘汰——并广播事件、`RoomPlayersSync` 与新的 `TurnStateSync`，防止客户端篡改计时。
 
+#### 5.3.3 对局胜负结算广播（`GameOver`）
+
+当场上仅剩 1 名存活玩家时，服务端将房间切为 `Finished` 状态，并在推送 `s2c_room_state` 的同时向房间全员广播 `GameOver`：
+
+```json
+{
+  "type": "GameOver",
+  "payload": {
+    "roomId": "R1001",
+    "winnerPlayerId": "p_8f3a1c2d",
+    "winnerName": "玩家A",
+    "winnerIsBot": false,
+    "isDeathmatch": false,
+    "summary": "对局结束！胜利者：玩家A"
+  }
+}
+```
+
 ---
 
 ### 5.4 对局操作指令
@@ -295,6 +317,7 @@
 }
 ```
 - 打出 `Demand`（索要）或 `Swap`（交换）时，必须传入合法的存活 `targetPlayerId`。
+- 打出 `PassTheBuck`（甩锅）或 `PassTheBuckX2`（甩锅x2）时，可传入任意一名其他存活玩家的 `targetPlayerId` 直接转移回合；若留空则默认转移给当前行动方向的下家。
 
 #### `c2s_draw_card`（正常摸牌结束当前回合）
 ```json
@@ -342,6 +365,7 @@
 {
   "type": "s2c_see_future",
   "payload": {
+    "fromBottom": false,
     "cards": [
       { "instanceId": "c_31", "cardType": "Bomb" },
       { "instanceId": "c_19", "cardType": "Skip" },

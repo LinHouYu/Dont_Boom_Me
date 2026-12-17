@@ -48,6 +48,7 @@ namespace DontBoomMe.Network
         public RoomStatePayloadDto LatestRoomState { get; private set; }
         public RoomPlayersSyncPayloadDto LatestRoomPlayersSync { get; private set; }
         public TurnStateSyncPayloadDto LatestTurnStateSync { get; private set; }
+        public GameOverPayloadDto LatestGameOver { get; private set; }
 
         public event Action OnConnected;
         public event Action<string> OnDisconnected;
@@ -56,6 +57,7 @@ namespace DontBoomMe.Network
         public event Action<RoomStatePayloadDto> OnRoomStateUpdated;
         public event Action<RoomPlayersSyncPayloadDto> OnRoomPlayersSynced;
         public event Action<TurnStateSyncPayloadDto> OnTurnStateSynced;
+        public event Action<GameOverPayloadDto> OnGameOverReceived;
         public event Action<GameEventPayloadDto> OnGameEventReceived;
         public event Action<SeeFuturePayloadDto> OnSeeFutureReceived;
         public event Action<ErrorPayloadDto> OnServerError;
@@ -123,6 +125,7 @@ namespace DontBoomMe.Network
             LatestRoomState = null;
             LatestRoomPlayersSync = null;
             LatestTurnStateSync = null;
+            LatestGameOver = null;
             PlayerId = string.Empty;
             CleanupSocket();
         }
@@ -362,6 +365,17 @@ namespace DontBoomMe.Network
                     {
                         LatestTurnStateSync = pkt.payload;
                         EnqueueMainThread(() => OnTurnStateSynced?.Invoke(pkt.payload));
+                    }
+                    break;
+                }
+
+                case "GameOver":
+                {
+                    var pkt = JsonUtility.FromJson<PacketWrapper<GameOverPayloadDto>>(rawJson);
+                    if (pkt?.payload != null)
+                    {
+                        LatestGameOver = pkt.payload;
+                        EnqueueMainThread(() => OnGameOverReceived?.Invoke(pkt.payload));
                     }
                     break;
                 }

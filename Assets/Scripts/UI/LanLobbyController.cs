@@ -649,22 +649,24 @@ namespace DontBoomMe.UI
             if (startGameButton != null)
             {
                 startGameButton.gameObject.SetActive(isHost);
-                startGameButton.interactable = playerCount >= 2 && allNonHostReady;
+                startGameButton.interactable = playerCount >= 1 && allNonHostReady;
             }
 
             if (roomStatusText != null)
             {
-                if (playerCount < 2)
-                {
-                    roomStatusText.text = "等待更多玩家加入（至少 2 人即可开局）";
-                }
-                else if (!allNonHostReady)
+                if (!allNonHostReady)
                 {
                     roomStatusText.text = "等待房间内所有玩家点击准备...";
                 }
+                else if (playerCount < 2)
+                {
+                    roomStatusText.text = isHost
+                        ? "点击「开始游戏」可自动补齐 (bot) 机器人开打，或等待好友加入"
+                        : "等待房主开始游戏...";
+                }
                 else
                 {
-                    roomStatusText.text = isHost ? "全员已就绪，点击「开始游戏」发牌开打！" : "全员已就绪，等待房主开始游戏...";
+                    roomStatusText.text = isHost ? "全员已就绪，点击「开始游戏」发牌开打（空位自动补机器人）！" : "全员已就绪，等待房主开始游戏...";
                 }
             }
         }

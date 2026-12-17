@@ -33,6 +33,8 @@ namespace DontBoomMe.Card.Data
         public Collider SlotCollider => slotCollider;
         public Collider VisualCollider => visualCollider;
         public int HandIndex { get; set; } = -1;
+        public string NetworkInstanceId { get; set; } = string.Empty;
+        public string NetworkCardType { get; set; } = string.Empty;
 
         private void Awake()
         {

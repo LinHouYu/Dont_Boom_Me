@@ -188,6 +188,7 @@ namespace DontBoomMe.Network
         public bool isAlive;
         public bool isSpectator;
         public bool isConnected;
+        public bool isBot;
         public int handCount;
     }
 
@@ -202,6 +203,7 @@ namespace DontBoomMe.Network
         public bool isAlive;
         public bool isOnline;
         public bool isSpectator;
+        public bool isBot;
     }
 
     [Serializable]
@@ -252,7 +254,19 @@ namespace DontBoomMe.Network
     [Serializable]
     public sealed class SeeFuturePayloadDto
     {
+        public bool fromBottom;
         public List<CardInstanceNetDto> cards = new();
+    }
+
+    [Serializable]
+    public sealed class GameOverPayloadDto
+    {
+        public string roomId;
+        public string winnerPlayerId;
+        public string winnerName;
+        public bool winnerIsBot;
+        public bool isDeathmatch;
+        public string summary;
     }
 
     [Serializable]

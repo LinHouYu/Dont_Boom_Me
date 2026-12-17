@@ -14,6 +14,7 @@ public sealed class RoomPlayer
     public bool IsAlive { get; set; } = true;
     public bool IsSpectator { get; set; }
     public bool IsConnected { get; set; } = true;
+    public bool IsBot { get; set; }
     public List<CardInstanceDto> Hand { get; } = new();
 }
 
@@ -29,7 +30,8 @@ public sealed record RoomActionResult(
     string? ErrorCode = null,
     string? ErrorMessage = null,
     List<GameEventNotice>? Events = null,
-    (string PlayerId, List<CardInstanceDto> Cards)? PrivateSeeFuture = null);
+    (string PlayerId, List<CardInstanceDto> Cards, bool FromBottom)? PrivateSeeFuture = null,
+    GameOverDto? GameOver = null);
 
 /// <summary>
 /// 单房间权威状态机（支持 2~5 人局、56 张牌完整规则、二次交互、复活、强欲与残局死斗模式）。
@@ -45,6 +47,7 @@ public sealed class GameRoom
     private readonly List<CardInstanceDto> _discardPile = new();
 
     private int _cardSeq;
+    private int _botSeq;
     private int _nextAvatarIndex;
     private int _direction = 1;
     private int _currentTurnSeatIndex;
@@ -53,6 +56,12 @@ public sealed class GameRoom
     private float _currentTurnDurationSeconds = ServerConfigDefaults.FallbackTurnSeconds;
     private bool _isDeathmatch;
     private string _winnerPlayerId = string.Empty;
+    private GameOverDto? _pendingGameOverToEmit;
+
+    private long _nextBotActionUtcMs;
+    private string _scheduledBotActorId = string.Empty;
+    private PendingActionType _scheduledBotPendingType = PendingActionType.None;
+    private int _botUtilityPlaysThisTurn;
 
     private PendingActionType _pendingType = PendingActionType.None;
     private string _pendingActorId = string.Empty;
@@ -162,6 +171,7 @@ public sealed class GameRoom
                     IsAlive = p.IsAlive,
                     IsSpectator = p.IsSpectator || (State == RoomLifecycleState.Playing && !p.IsAlive),
                     IsConnected = p.IsConnected,
+                    IsBot = p.IsBot,
                     HandCount = p.Hand.Count
                 }).ToList(),
                 MyHand = viewer is not null
@@ -188,7 +198,8 @@ public sealed class GameRoom
                     HandCount = p.Hand.Count,
                     IsAlive = p.IsAlive,
                     IsOnline = p.IsConnected,
-                    IsSpectator = p.IsSpectator
+                    IsSpectator = p.IsSpectator,
+                    IsBot = p.IsBot
                 }).ToList()
             };
         }
@@ -366,12 +377,15 @@ public sealed class GameRoom
 
             if (HostPlayerId == playerId)
             {
-                HostPlayerId = _players.FirstOrDefault()?.PlayerId ?? string.Empty;
+                HostPlayerId = _players.FirstOrDefault(p => !p.IsBot)?.PlayerId
+                               ?? _players.FirstOrDefault()?.PlayerId
+                               ?? string.Empty;
             }
 
-            roomShouldClose = _players.Count == 0;
+            var hasHuman = _players.Any(p => !p.IsBot);
+            roomShouldClose = _players.Count == 0 || !hasHuman;
             _logHub.Info($"Room:{RoomId}", $"{player.Nickname} 离开房间（剩余 {_players.Count} 人）");
-            return new RoomActionResult(true, Events: events);
+            return new RoomActionResult(true, Events: events, GameOver: ConsumePendingGameOverUnsafe());
         }
     }
 
@@ -404,23 +418,41 @@ public sealed class GameRoom
                 return Fail("NOT_HOST", "仅房主可以开始游戏");
             }
 
-            if (_players.Count < 2)
+            // 重新开局前清理上一局残留的机器人，按最新真人数量重新补位
+            _players.RemoveAll(p => p.IsBot);
+            ReindexSeatsUnsafe();
+
+            if (!config.AutoFillBots && _players.Count < 2)
             {
                 return Fail("NOT_ENOUGH_PLAYERS", "至少需要 2 名玩家才能开局");
             }
 
-            if (_players.Any(p => p.PlayerId != HostPlayerId && !p.IsReady))
+            if (_players.Count < 1)
+            {
+                return Fail("NOT_ENOUGH_PLAYERS", "房间内没有玩家");
+            }
+
+            if (_players.Any(p => !p.IsBot && p.PlayerId != HostPlayerId && !p.IsReady))
             {
                 return Fail("PLAYERS_NOT_READY", "还有玩家未准备");
             }
 
             var events = new List<GameEventNotice>();
+
+            // 自动补齐机器人至 MaxPlayers（默认 5 人）
+            if (config.AutoFillBots)
+            {
+                FillBotsToTargetUnsafe(config, events);
+            }
+
             _deck.Clear();
             _discardPile.Clear();
             _cardSeq = 0;
             _direction = 1;
             _isDeathmatch = false;
             _winnerPlayerId = string.Empty;
+            _pendingGameOverToEmit = null;
+            ResetBotScheduleUnsafe();
             ClearPendingUnsafe();
 
             var bombs = new List<CardInstanceDto>();
@@ -520,7 +552,7 @@ public sealed class GameRoom
             _logHub.Info($"Room:{RoomId}", startSummary);
 
             CheckWinOrDeathmatchUnsafe(events);
-            return new RoomActionResult(true, Events: events);
+            return new RoomActionResult(true, Events: events, GameOver: ConsumePendingGameOverUnsafe());
         }
     }
 
@@ -575,6 +607,21 @@ public sealed class GameRoom
                     return Fail("INVALID_TARGET", "目标玩家当前没有手牌，无法索要");
                 }
             }
+            else if (card.CardType is CardType.PassTheBuck or CardType.PassTheBuckX2)
+            {
+                if (!string.IsNullOrWhiteSpace(targetPlayerId))
+                {
+                    target = _players.FirstOrDefault(p => p.PlayerId == targetPlayerId && p.IsAlive && p.PlayerId != playerId);
+                    if (target is null)
+                    {
+                        return Fail("INVALID_TARGET", "请选择一名有效的存活目标玩家");
+                    }
+                }
+                else
+                {
+                    target = FindNextAlivePlayerUnsafe(_currentTurnSeatIndex);
+                }
+            }
 
             actor.Hand.RemoveAt(cardIndex);
             _discardPile.Add(card);
@@ -588,7 +635,7 @@ public sealed class GameRoom
             };
             _logHub.Info($"Room:{RoomId}", events[0].Summary);
 
-            (string PlayerId, List<CardInstanceDto> Cards)? seeFuturePayload = null;
+            (string PlayerId, List<CardInstanceDto> Cards, bool FromBottom)? seeFuturePayload = null;
 
             switch (card.CardType)
             {
@@ -598,15 +645,17 @@ public sealed class GameRoom
 
                 case CardType.Reverse:
                     _direction *= -1;
+                    events.Add(new GameEventNotice("DirectionChanged", actor.PlayerId, "", "Reverse",
+                        $"出牌方向已反转为{(_direction > 0 ? "顺时针" : "逆时针")}"));
                     ConsumeCurrentTurnUnsafe(events, config.TurnTimeoutSeconds);
                     break;
 
                 case CardType.PassTheBuck:
-                    TransferTurnsToNextUnsafe(_turnsRemaining + 1, events, config.TurnTimeoutSeconds);
+                    TransferTurnsToTargetUnsafe(target, _turnsRemaining + 1, events, config.TurnTimeoutSeconds);
                     break;
 
                 case CardType.PassTheBuckX2:
-                    TransferTurnsToNextUnsafe(_turnsRemaining + 2, events, config.TurnTimeoutSeconds);
+                    TransferTurnsToTargetUnsafe(target, _turnsRemaining + 2, events, config.TurnTimeoutSeconds);
                     break;
 
                 case CardType.Shuffle:
@@ -616,8 +665,11 @@ public sealed class GameRoom
                     break;
 
                 case CardType.SeeFuture:
-                    var topPeek = _deck.Take(3).Select(CloneCard).ToList();
-                    seeFuturePayload = (actor.PlayerId, topPeek);
+                    var lookCount = Math.Clamp(config.SeeFutureLookCount, 1, 5);
+                    var peekCards = config.SeeFutureFromBottom
+                        ? _deck.TakeLast(lookCount).Reverse().Select(CloneCard).ToList()
+                        : _deck.Take(lookCount).Select(CloneCard).ToList();
+                    seeFuturePayload = (actor.PlayerId, peekCards, config.SeeFutureFromBottom);
                     ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
                     break;
 
@@ -665,7 +717,7 @@ public sealed class GameRoom
                     break;
             }
 
-            return new RoomActionResult(true, Events: events, PrivateSeeFuture: seeFuturePayload);
+            return new RoomActionResult(true, Events: events, PrivateSeeFuture: seeFuturePayload, GameOver: ConsumePendingGameOverUnsafe());
         }
     }
 
@@ -696,7 +748,7 @@ public sealed class GameRoom
             var actor = _players[_currentTurnSeatIndex];
             var events = new List<GameEventNotice>();
             ResolveDrawFromDeckUnsafe(actor, fromBottom: false, events, config);
-            return new RoomActionResult(true, Events: events);
+            return new RoomActionResult(true, Events: events, GameOver: ConsumePendingGameOverUnsafe());
         }
     }
 
@@ -721,7 +773,7 @@ public sealed class GameRoom
 
             ClearPendingUnsafe();
             ConsumeCurrentTurnUnsafe(events, config.TurnTimeoutSeconds);
-            return new RoomActionResult(true, Events: events);
+            return new RoomActionResult(true, Events: events, GameOver: ConsumePendingGameOverUnsafe());
         }
     }
 
@@ -821,7 +873,7 @@ public sealed class GameRoom
                 {
                     ResetTurnDeadlineUnsafe(config.TurnTimeoutSeconds);
                 }
-                return new RoomActionResult(true, Events: events);
+                return new RoomActionResult(true, Events: events, GameOver: ConsumePendingGameOverUnsafe());
             }
 
             if (nowUtcMs < _turnDeadlineUtcMs)
@@ -845,7 +897,7 @@ public sealed class GameRoom
                 ResolveDrawFromDeckUnsafe(actor, fromBottom: false, timeoutEvents, config);
             }
 
-            return new RoomActionResult(true, Events: timeoutEvents);
+            return new RoomActionResult(true, Events: timeoutEvents, GameOver: ConsumePendingGameOverUnsafe());
         }
     }
 
@@ -1028,12 +1080,23 @@ public sealed class GameRoom
         if (alivePlayers.Count <= 1)
         {
             State = RoomLifecycleState.Finished;
-            _winnerPlayerId = alivePlayers.FirstOrDefault()?.PlayerId ?? string.Empty;
-            var winnerName = alivePlayers.FirstOrDefault()?.Nickname ?? "无";
+            var winner = alivePlayers.FirstOrDefault();
+            _winnerPlayerId = winner?.PlayerId ?? string.Empty;
+            var winnerName = winner?.Nickname ?? "无";
             ClearPendingUnsafe();
-            events.Add(new GameEventNotice("GameFinished", _winnerPlayerId, "", "",
-                $"对局结束！胜利者：{winnerName}"));
-            _logHub.Info($"Room:{RoomId}", $"对局结束！胜利者：{winnerName}");
+            ResetBotScheduleUnsafe();
+            var summary = $"对局结束！胜利者：{winnerName}";
+            _pendingGameOverToEmit = new GameOverDto
+            {
+                RoomId = RoomId,
+                WinnerPlayerId = _winnerPlayerId,
+                WinnerName = winnerName,
+                WinnerIsBot = winner?.IsBot ?? false,
+                IsDeathmatch = _isDeathmatch,
+                Summary = summary
+            };
+            events.Add(new GameEventNotice("GameFinished", _winnerPlayerId, "", "", summary));
+            _logHub.Info($"Room:{RoomId}", summary);
             return true;
         }
 
@@ -1067,14 +1130,47 @@ public sealed class GameRoom
         AdvanceToNextAlivePlayerUnsafe(1, events, turnTimeoutSec);
     }
 
-    private void TransferTurnsToNextUnsafe(int newTurnsForNext, List<GameEventNotice> events, int turnTimeoutSec)
+    private void TransferTurnsToTargetUnsafe(RoomPlayer? target, int newTurnsForTarget, List<GameEventNotice> events, int turnTimeoutSec)
     {
         if (State != RoomLifecycleState.Playing)
         {
             return;
         }
 
-        AdvanceToNextAlivePlayerUnsafe(Math.Max(1, newTurnsForNext), events, turnTimeoutSec);
+        if (target is not null && target.IsAlive)
+        {
+            var targetIdx = _players.IndexOf(target);
+            if (targetIdx >= 0)
+            {
+                _currentTurnSeatIndex = targetIdx;
+                _turnsRemaining = Math.Max(1, newTurnsForTarget);
+                _botUtilityPlaysThisTurn = 0;
+                ResetTurnDeadlineUnsafe(turnTimeoutSec);
+                return;
+            }
+        }
+
+        AdvanceToNextAlivePlayerUnsafe(Math.Max(1, newTurnsForTarget), events, turnTimeoutSec);
+    }
+
+    private RoomPlayer? FindNextAlivePlayerUnsafe(int fromSeatIndex)
+    {
+        if (_players.Count == 0)
+        {
+            return null;
+        }
+
+        var idx = fromSeatIndex;
+        for (var step = 0; step < _players.Count; step++)
+        {
+            idx = (idx + _direction + _players.Count) % _players.Count;
+            if (_players[idx].IsAlive)
+            {
+                return _players[idx];
+            }
+        }
+
+        return null;
     }
 
     private void AdvanceToNextAlivePlayerUnsafe(int nextTurnsCount, List<GameEventNotice> events, int turnTimeoutSec)
@@ -1092,12 +1188,322 @@ public sealed class GameRoom
             {
                 _currentTurnSeatIndex = idx;
                 _turnsRemaining = nextTurnsCount;
+                _botUtilityPlaysThisTurn = 0;
                 ResetTurnDeadlineUnsafe(turnTimeoutSec);
                 return;
             }
         }
 
         CheckWinOrDeathmatchUnsafe(events);
+    }
+
+    /// <summary>
+    /// 后台机器人决策驱动（在 RoomTimeoutWorker 中每 250ms 巡检一次）。
+    /// 支持思考延迟、常规风险出牌、拆弹插回、预言重排、被索要交牌以及残局死斗过回合。
+    /// </summary>
+    public RoomActionResult? TickBotAction(long nowUtcMs, ServerConfig config)
+    {
+        string actorId;
+        PendingActionType pendingType;
+        bool isBotTurn;
+
+        lock (_sync)
+        {
+            if (State != RoomLifecycleState.Playing || _players.Count == 0)
+            {
+                ResetBotScheduleUnsafe();
+                return null;
+            }
+
+            pendingType = _pendingType;
+            RoomPlayer? actor;
+            if (pendingType != PendingActionType.None)
+            {
+                actor = _players.FirstOrDefault(p => p.PlayerId == _pendingActorId);
+            }
+            else
+            {
+                actor = _currentTurnSeatIndex >= 0 && _currentTurnSeatIndex < _players.Count
+                    ? _players[_currentTurnSeatIndex]
+                    : null;
+            }
+
+            isBotTurn = actor is not null && actor.IsBot && (pendingType != PendingActionType.None || actor.IsAlive);
+            if (!isBotTurn || actor is null)
+            {
+                ResetBotScheduleUnsafe();
+                return null;
+            }
+
+            actorId = actor.PlayerId;
+            if (_nextBotActionUtcMs == 0 || _scheduledBotActorId != actorId || _scheduledBotPendingType != pendingType)
+            {
+                var minMs = Math.Clamp(config.BotThinkDelayMinMs, 100, 10000);
+                var maxMs = Math.Clamp(config.BotThinkDelayMaxMs, minMs, 15000);
+                var delayMs = _rng.Next(minMs, maxMs + 1);
+                _nextBotActionUtcMs = nowUtcMs + delayMs;
+                _scheduledBotActorId = actorId;
+                _scheduledBotPendingType = pendingType;
+                return null;
+            }
+
+            if (nowUtcMs < _nextBotActionUtcMs)
+            {
+                return null;
+            }
+
+            ResetBotScheduleUnsafe();
+        }
+
+        // 根据当前阶段执行机器人真实动作（复用与真人完全一致的权威判定方法）
+        if (pendingType == PendingActionType.DefuseInsertBomb)
+        {
+            int insertIndex;
+            lock (_sync)
+            {
+                // 60% 概率藏在前 3 张坑下家，40% 随机插入牌堆
+                insertIndex = _deck.Count > 0 && _rng.NextDouble() < 0.6
+                    ? _rng.Next(0, Math.Min(3, _deck.Count + 1))
+                    : _rng.Next(0, _deck.Count + 1);
+            }
+            return SubmitDefuseInsert(actorId, insertIndex, config);
+        }
+
+        if (pendingType == PendingActionType.ProphecyReorder)
+        {
+            List<string> orderedIds;
+            lock (_sync)
+            {
+                var actor = _players.FirstOrDefault(p => p.PlayerId == actorId);
+                var hasEscape = actor?.Hand.Any(c => c.CardType.IsTurnSkipCard() || c.CardType == CardType.DrawBottom) ?? false;
+                var top = _pendingPreviewCards.ToList();
+                // 若自己有过回合手段，把炸弹放到最顶坑别人；否则把炸弹沉到第 3 张保命
+                orderedIds = hasEscape
+                    ? top.OrderByDescending(c => c.CardType == CardType.Bomb).Select(c => c.InstanceId).ToList()
+                    : top.OrderBy(c => c.CardType == CardType.Bomb).Select(c => c.InstanceId).ToList();
+            }
+            return SubmitProphecyReorder(actorId, orderedIds, config);
+        }
+
+        if (pendingType == PendingActionType.DemandGiveCard)
+        {
+            string? giveCardId;
+            lock (_sync)
+            {
+                var actor = _players.FirstOrDefault(p => p.PlayerId == actorId);
+                if (actor is null || actor.Hand.Count == 0)
+                {
+                    return null;
+                }
+
+                // 优先交出非保命牌（尽量保留拆除/复活/跳过/甩锅）
+                var chosen = actor.Hand
+                    .OrderBy(c => c.CardType switch
+                    {
+                        CardType.Defuse => 100,
+                        CardType.Revive => 90,
+                        CardType.PassTheBuckX2 => 80,
+                        CardType.PassTheBuck => 75,
+                        CardType.Skip => 70,
+                        CardType.Reverse => 65,
+                        CardType.Greed => 60,
+                        _ => _rng.Next(1, 50)
+                    })
+                    .First();
+                giveCardId = chosen.InstanceId;
+            }
+            return SubmitDemandGive(actorId, giveCardId, config);
+        }
+
+        // 常规回合 / 残局死斗回合决策
+        string? cardToPlayId = null;
+        string targetId = string.Empty;
+        bool eliminateInDeathmatch = false;
+
+        lock (_sync)
+        {
+            if (State != RoomLifecycleState.Playing || !IsCurrentTurnPlayerUnsafe(actorId))
+            {
+                return null;
+            }
+
+            var actor = _players[_currentTurnSeatIndex];
+            var aliveOpponents = _players.Where(p => p.IsAlive && !p.IsSpectator && p.PlayerId != actorId).ToList();
+
+            if (_isDeathmatch)
+            {
+                var passCard = actor.Hand.FirstOrDefault(c => c.CardType.IsTurnSkipCard());
+                if (passCard is not null)
+                {
+                    cardToPlayId = passCard.InstanceId;
+                    if (passCard.CardType is CardType.PassTheBuck or CardType.PassTheBuckX2 && aliveOpponents.Count > 0)
+                    {
+                        targetId = aliveOpponents[_rng.Next(aliveOpponents.Count)].PlayerId;
+                    }
+                }
+                else
+                {
+                    eliminateInDeathmatch = true;
+                }
+            }
+            else
+            {
+                var bombProb = _deck.Count > 0 ? (double)CountRemainingBombsUnsafe() / _deck.Count : 0.0;
+                var hasDefuseOrRevive = actor.Hand.Any(c => c.CardType is CardType.Defuse or CardType.Revive);
+
+                // 1) 强欲：安全摸 2 张，牌堆够时优先打出
+                var greed = actor.Hand.FirstOrDefault(c => c.CardType == CardType.Greed);
+                if (greed is not null && _deck.Count >= 2 && _botUtilityPlaysThisTurn < 2)
+                {
+                    cardToPlayId = greed.InstanceId;
+                    _botUtilityPlaysThisTurn++;
+                }
+
+                // 2) 高危/被甩锅多回合时，优先过回合或抽底
+                if (cardToPlayId is null && (bombProb >= 0.20 || _turnsRemaining >= 2 || (!hasDefuseOrRevive && bombProb >= 0.12) || _rng.NextDouble() < 0.38))
+                {
+                    var escape = actor.Hand.FirstOrDefault(c => c.CardType == CardType.PassTheBuckX2)
+                              ?? actor.Hand.FirstOrDefault(c => c.CardType == CardType.PassTheBuck)
+                              ?? actor.Hand.FirstOrDefault(c => c.CardType == CardType.Skip)
+                              ?? actor.Hand.FirstOrDefault(c => c.CardType == CardType.Reverse)
+                              ?? actor.Hand.FirstOrDefault(c => c.CardType == CardType.DrawBottom);
+
+                    if (escape is not null)
+                    {
+                        cardToPlayId = escape.InstanceId;
+                        if (escape.CardType is CardType.PassTheBuck or CardType.PassTheBuckX2 && aliveOpponents.Count > 0)
+                        {
+                            targetId = aliveOpponents[_rng.Next(aliveOpponents.Count)].PlayerId;
+                        }
+                    }
+                }
+
+                // 3) 适量使用功能牌（预言/透视/洗牌/索要/交换），单回合最多 2 次避免死循环
+                if (cardToPlayId is null && _botUtilityPlaysThisTurn < 2 && _rng.NextDouble() < 0.35)
+                {
+                    var utility = actor.Hand.FirstOrDefault(c =>
+                        c.CardType is CardType.Prophecy or CardType.SeeFuture or CardType.Shuffle or CardType.Demand or CardType.Swap);
+                    if (utility is not null)
+                    {
+                        if (utility.CardType == CardType.Demand)
+                        {
+                            var validTargets = aliveOpponents.Where(p => p.Hand.Count > 0).ToList();
+                            if (validTargets.Count > 0)
+                            {
+                                cardToPlayId = utility.InstanceId;
+                                targetId = validTargets[_rng.Next(validTargets.Count)].PlayerId;
+                                _botUtilityPlaysThisTurn++;
+                            }
+                        }
+                        else if (utility.CardType == CardType.Swap)
+                        {
+                            var richerTarget = aliveOpponents.OrderByDescending(p => p.Hand.Count).FirstOrDefault();
+                            if (richerTarget is not null && richerTarget.Hand.Count > actor.Hand.Count)
+                            {
+                                cardToPlayId = utility.InstanceId;
+                                targetId = richerTarget.PlayerId;
+                                _botUtilityPlaysThisTurn++;
+                            }
+                        }
+                        else if (_deck.Count > 0)
+                        {
+                            cardToPlayId = utility.InstanceId;
+                            _botUtilityPlaysThisTurn++;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (eliminateInDeathmatch)
+        {
+            lock (_sync)
+            {
+                if (State != RoomLifecycleState.Playing || !IsCurrentTurnPlayerUnsafe(actorId))
+                {
+                    return null;
+                }
+                var actor = _players[_currentTurnSeatIndex];
+                var events = new List<GameEventNotice>();
+                EliminatePlayerUnsafe(actor, "残局死斗无过回合类牌可出，判负淘汰", events, config.TurnTimeoutSeconds);
+                return new RoomActionResult(true, Events: events, GameOver: ConsumePendingGameOverUnsafe());
+            }
+        }
+
+        if (!string.IsNullOrEmpty(cardToPlayId))
+        {
+            return PlayCard(actorId, cardToPlayId, targetId, config);
+        }
+
+        return DrawCard(actorId, config);
+    }
+
+    private void FillBotsToTargetUnsafe(ServerConfig config, List<GameEventNotice> events)
+    {
+        var activeHumans = _players.Count(p => !p.IsSpectator && !p.IsBot);
+        var needBots = Math.Max(0, MaxPlayers - activeHumans);
+        if (needBots <= 0)
+        {
+            return;
+        }
+
+        var existingNames = new HashSet<string>(_players.Select(p => p.Nickname), StringComparer.OrdinalIgnoreCase);
+        var namePool = (config.BotNamePool is { Count: > 0 } ? config.BotNamePool : ServerConfig.CreateDefaultBotNamePool()).ToList();
+        ShuffleListUnsafe(namePool);
+
+        var addedNames = new List<string>();
+        for (var i = 0; i < needBots; i++)
+        {
+            var baseName = namePool[i % namePool.Count];
+            var candidate = baseName.EndsWith("(bot)", StringComparison.OrdinalIgnoreCase)
+                ? baseName
+                : $"{baseName}(bot)";
+
+            var suffix = 2;
+            while (existingNames.Contains(candidate))
+            {
+                var stripped = baseName.EndsWith("(bot)", StringComparison.OrdinalIgnoreCase)
+                    ? baseName[..^5]
+                    : baseName;
+                candidate = $"{stripped}{suffix}(bot)";
+                suffix++;
+            }
+
+            existingNames.Add(candidate);
+            var bot = new RoomPlayer
+            {
+                PlayerId = $"bot_{++_botSeq:D3}_{Guid.NewGuid().ToString("N")[..4]}",
+                Nickname = candidate,
+                SeatIndex = _players.Count,
+                AvatarIndex = (_nextAvatarIndex++) % 8,
+                IsReady = true,
+                IsAlive = true,
+                IsSpectator = false,
+                IsConnected = true,
+                IsBot = true
+            };
+            _players.Add(bot);
+            addedNames.Add(candidate);
+        }
+
+        ReindexSeatsUnsafe();
+        var summary = $"房间自动补齐 {addedNames.Count} 名机器人：{string.Join("、", addedNames)}";
+        events.Add(new GameEventNotice("BotsFilled", "", "", "", summary));
+        _logHub.Info($"Room:{RoomId}", summary);
+    }
+
+    private void ResetBotScheduleUnsafe()
+    {
+        _nextBotActionUtcMs = 0;
+        _scheduledBotActorId = string.Empty;
+        _scheduledBotPendingType = PendingActionType.None;
+    }
+
+    private GameOverDto? ConsumePendingGameOverUnsafe()
+    {
+        var dto = _pendingGameOverToEmit;
+        _pendingGameOverToEmit = null;
+        return dto;
     }
 
     private void ResetTurnDeadlineUnsafe(int turnTimeoutSeconds)
