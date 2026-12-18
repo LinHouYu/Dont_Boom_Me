@@ -248,7 +248,13 @@ namespace DontBoomMe.UI
 
             if (playerNameText != null)
             {
-                playerNameText.text = isLocalPlayer ? $"{safeName}(我)" : safeName;
+                string displayLabel = isLocalPlayer ? $"{safeName}(我)" : safeName;
+                playerNameText.resizeTextForBestFit = true;
+                playerNameText.resizeTextMinSize = 10;
+                playerNameText.resizeTextMaxSize = 19;
+                playerNameText.horizontalOverflow = HorizontalWrapMode.Wrap;
+                playerNameText.verticalOverflow = VerticalWrapMode.Truncate;
+                playerNameText.text = displayLabel;
                 playerNameText.color = isLocalPlayer ? selfNameTextColor : normalNameTextColor;
             }
 

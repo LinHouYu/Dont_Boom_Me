@@ -28,6 +28,8 @@ namespace DontBoomMe.UI
         [SerializeField, Min(0.05f)] private float onlineDealFlightDuration = 0.34f;
         [SerializeField, Range(0f, 3f)] private float onlineDealArcHeight = 1.0f;
         [SerializeField, Min(1f)] private float toastDurationSeconds = 3.2f;
+        [SerializeField, Range(160f, 320f)] private float directionBadgeTopOffset = 206f;
+        [SerializeField, Range(210f, 380f)] private float toastBannerTopOffset = 264f;
 
         [Header("卡通圆角 UI 贴图与配色（可在 Inspector 微调）")]
         [SerializeField] private Sprite cartoonFrameSprite;
@@ -135,11 +137,23 @@ namespace DontBoomMe.UI
             }
         }
 
+        private bool _shouldShowDirectionBadge;
+
         private void Update()
         {
             if (_toastBannerObj != null && _toastBannerObj.activeSelf && Time.unscaledTime >= _toastHideTime)
             {
                 _toastBannerObj.SetActive(false);
+            }
+
+            if (_directionBadgeObj != null)
+            {
+                bool targeting = topPlayerBar != null && topPlayerBar.IsTargetSelecting;
+                bool desiredActive = _shouldShowDirectionBadge && !targeting;
+                if (_directionBadgeObj.activeSelf != desiredActive)
+                {
+                    _directionBadgeObj.SetActive(desiredActive);
+                }
             }
         }
 
@@ -525,7 +539,9 @@ namespace DontBoomMe.UI
             }
 
             bool isPlaying = string.Equals(state.state, "Playing", StringComparison.OrdinalIgnoreCase);
-            _directionBadgeObj.SetActive(isPlaying);
+            _shouldShowDirectionBadge = isPlaying;
+            bool targeting = topPlayerBar != null && topPlayerBar.IsTargetSelecting;
+            _directionBadgeObj.SetActive(isPlaying && !targeting);
             if (!isPlaying) return;
 
             string dirStr = state.direction >= 0 ? "顺时针 ↻" : "逆时针 ↺";
@@ -756,6 +772,7 @@ namespace DontBoomMe.UI
 
         private void HideMatchBanners()
         {
+            _shouldShowDirectionBadge = false;
             topPlayerBar?.ExitTargetSelectionMode(false);
             if (_directionBadgeObj != null)
             {
@@ -805,10 +822,28 @@ namespace DontBoomMe.UI
             ShowProphecyPopup(mockCards);
         }
 
+        public void ShowInspectionMatchBanners(string directionLabel, string toastMessage)
+        {
+            EnsureInteractionUi();
+            _shouldShowDirectionBadge = !string.IsNullOrEmpty(directionLabel);
+            if (_directionBadgeObj != null && _directionBadgeText != null)
+            {
+                _directionBadgeText.text = directionLabel ?? string.Empty;
+                bool targeting = topPlayerBar != null && topPlayerBar.IsTargetSelecting;
+                _directionBadgeObj.SetActive(_shouldShowDirectionBadge && !targeting);
+            }
+
+            if (!string.IsNullOrEmpty(toastMessage))
+            {
+                ShowToast(toastMessage);
+            }
+        }
+
         public void HideInspectionPopups()
         {
             _isInspectionPopup = false;
             HideAllPopups();
+            HideMatchBanners();
         }
 
         private void HideAllPopups()
@@ -858,14 +893,27 @@ namespace DontBoomMe.UI
         {
             Sprite badgeSprite = ResolveFrameSprite();
 
-            _directionBadgeObj = new GameObject("出牌方向提示", typeof(RectTransform), typeof(Image));
+            _directionBadgeObj = new GameObject("出牌方向提示", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup), typeof(ContentSizeFitter));
             _directionBadgeObj.transform.SetParent(parent, false);
             RectTransform dirRt = _directionBadgeObj.GetComponent<RectTransform>();
             dirRt.anchorMin = new Vector2(0.5f, 1f);
             dirRt.anchorMax = new Vector2(0.5f, 1f);
             dirRt.pivot = new Vector2(0.5f, 1f);
-            dirRt.anchoredPosition = new Vector2(0f, -152f);
-            dirRt.sizeDelta = new Vector2(360f, 44f);
+            dirRt.anchoredPosition = new Vector2(0f, -directionBadgeTopOffset);
+            dirRt.sizeDelta = new Vector2(200f, 42f);
+
+            HorizontalLayoutGroup dirLayout = _directionBadgeObj.GetComponent<HorizontalLayoutGroup>();
+            dirLayout.padding = new RectOffset(28, 28, 6, 6);
+            dirLayout.childAlignment = TextAnchor.MiddleCenter;
+            dirLayout.childControlWidth = true;
+            dirLayout.childControlHeight = false;
+            dirLayout.childForceExpandWidth = false;
+            dirLayout.childForceExpandHeight = false;
+
+            ContentSizeFitter dirFitter = _directionBadgeObj.GetComponent<ContentSizeFitter>();
+            dirFitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            dirFitter.verticalFit = ContentSizeFitter.FitMode.Unconstrained;
+
             Image dirBg = _directionBadgeObj.GetComponent<Image>();
             ApplyRoundedSprite(dirBg, badgeSprite);
             dirBg.color = new Color(0.98f, 0.94f, 0.84f, 0.95f);
@@ -874,7 +922,10 @@ namespace DontBoomMe.UI
             dirShadow.effectDistance = new Vector2(0f, -4f);
 
             _directionBadgeText = CreateText(_directionBadgeObj.transform, "方向文本", "顺时针 ↻", 20, darkInkColor, TextAnchor.MiddleCenter);
-            StretchFull(_directionBadgeText.rectTransform);
+            _directionBadgeText.horizontalOverflow = HorizontalWrapMode.Overflow;
+            LayoutElement dirTextLe = _directionBadgeText.gameObject.AddComponent<LayoutElement>();
+            dirTextLe.minWidth = 136f;
+            dirTextLe.preferredHeight = 30f;
             _directionBadgeObj.SetActive(false);
 
             _toastBannerObj = new GameObject("对局播报条", typeof(RectTransform), typeof(Image));
@@ -883,8 +934,8 @@ namespace DontBoomMe.UI
             toastRt.anchorMin = new Vector2(0.5f, 1f);
             toastRt.anchorMax = new Vector2(0.5f, 1f);
             toastRt.pivot = new Vector2(0.5f, 1f);
-            toastRt.anchoredPosition = new Vector2(0f, -204f);
-            toastRt.sizeDelta = new Vector2(720f, 52f);
+            toastRt.anchoredPosition = new Vector2(0f, -toastBannerTopOffset);
+            toastRt.sizeDelta = new Vector2(720f, 48f);
             Image toastBg = _toastBannerObj.GetComponent<Image>();
             ApplyRoundedSprite(toastBg, badgeSprite);
             toastBg.color = new Color(0.99f, 0.95f, 0.82f, 0.97f);
@@ -892,12 +943,17 @@ namespace DontBoomMe.UI
             toastShadow.effectColor = new Color(0.14f, 0.09f, 0.05f, 0.45f);
             toastShadow.effectDistance = new Vector2(0f, -5f);
 
-            _toastBannerText = CreateText(_toastBannerObj.transform, "播报文本", "", 22, darkInkColor, TextAnchor.MiddleCenter);
+            _toastBannerText = CreateText(_toastBannerObj.transform, "播报文本", "", 21, darkInkColor, TextAnchor.MiddleCenter);
+            _toastBannerText.resizeTextForBestFit = true;
+            _toastBannerText.resizeTextMinSize = 14;
+            _toastBannerText.resizeTextMaxSize = 21;
+            _toastBannerText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            _toastBannerText.verticalOverflow = VerticalWrapMode.Truncate;
             RectTransform toastTxtRt = _toastBannerText.rectTransform;
             toastTxtRt.anchorMin = Vector2.zero;
             toastTxtRt.anchorMax = Vector2.one;
-            toastTxtRt.offsetMin = new Vector2(20f, 4f);
-            toastTxtRt.offsetMax = new Vector2(-20f, -4f);
+            toastTxtRt.offsetMin = new Vector2(24f, 4f);
+            toastTxtRt.offsetMax = new Vector2(-24f, -4f);
             _toastBannerObj.SetActive(false);
         }
 

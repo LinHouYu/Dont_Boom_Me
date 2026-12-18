@@ -365,7 +365,7 @@ RectTransform:
   m_AnchorMin: {x: 0.5, y: 0}
   m_AnchorMax: {x: 0.5, y: 0}
   m_AnchoredPosition: {x: 0, y: 4}
-  m_SizeDelta: {x: 140, y: 38}
+  m_SizeDelta: {x: 156, y: 38}
   m_Pivot: {x: 0.5, y: 0}
 --- !u!222 &2796123181186140615
 CanvasRenderer:
@@ -745,7 +745,7 @@ RectTransform:
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
   m_AnchoredPosition: {x: 0, y: 0}
-  m_SizeDelta: {x: 144, y: 162}
+  m_SizeDelta: {x: 160, y: 162}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!225 &7240212537496269266
 CanvasGroup:
@@ -774,7 +774,7 @@ MonoBehaviour:
   m_IgnoreLayout: 0
   m_MinWidth: 132
   m_MinHeight: 156
-  m_PreferredWidth: 144
+  m_PreferredWidth: 160
   m_PreferredHeight: 162
   m_FlexibleWidth: -1
   m_FlexibleHeight: -1
@@ -818,6 +818,7 @@ MonoBehaviour:
   - {r: 0.18, g: 0.78, b: 0.76, a: 1}
   - {r: 0.92, g: 0.38, b: 0.68, a: 1}
   turnHighlightColor: {r: 1, g: 0.86, b: 0.22, a: 1}
+  targetSelectColor: {r: 0.22, g: 0.96, b: 0.48, a: 1}
   normalFrameColor: {r: 0.24, g: 0.16, b: 0.1, a: 1}
   selfNamePillColor: {r: 0.22, g: 0.66, b: 0.96, a: 1}
   normalNamePillColor: {r: 0.99, g: 0.96, b: 0.88, a: 1}
@@ -1211,7 +1212,7 @@ RectTransform:
   m_AnchorMin: {x: 0, y: 0}
   m_AnchorMax: {x: 1, y: 1}
   m_AnchoredPosition: {x: 0, y: 0}
-  m_SizeDelta: {x: -16, y: -4}
+  m_SizeDelta: {x: -28, y: -8}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!222 &133996243898251255
 CanvasRenderer:
@@ -1246,12 +1247,12 @@ MonoBehaviour:
     m_FontSize: 20
     m_FontStyle: 1
     m_BestFit: 1
-    m_MinSize: 14
+    m_MinSize: 10
     m_MaxSize: 20
     m_Alignment: 4
     m_AlignByGeometry: 0
     m_RichText: 1
-    m_HorizontalOverflow: 1
-    m_VerticalOverflow: 1
+    m_HorizontalOverflow: 0
+    m_VerticalOverflow: 0
     m_LineSpacing: 1
   m_Text: "\u73A9\u5BB6"

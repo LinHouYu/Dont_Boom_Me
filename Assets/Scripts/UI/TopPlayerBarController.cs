@@ -26,6 +26,7 @@ namespace DontBoomMe.UI
         [SerializeField, Range(1.0f, 1.35f)] private float activeTurnScale = 1.12f;
         [SerializeField] private Color turnHighlightColor = new Color(1.00f, 0.86f, 0.22f, 1f);
         [SerializeField, Range(1f, 25f)] private float animationSmoothSpeed = 10f;
+        [SerializeField, Range(160f, 320f)] private float targetPromptTopOffset = 206f;
         [Tooltip("可选：按 avatarIndex 替换默认头像贴图（留空则显示彩色卡通底 + 昵称首字）")]
         [SerializeField] private Sprite[] customAvatarSprites;
 
@@ -459,8 +460,8 @@ namespace DontBoomMe.UI
             rt.anchorMin = new Vector2(0.5f, 1f);
             rt.anchorMax = new Vector2(0.5f, 1f);
             rt.pivot = new Vector2(0.5f, 1f);
-            rt.anchoredPosition = new Vector2(0f, -152f);
-            rt.sizeDelta = new Vector2(700f, 58f);
+            rt.anchoredPosition = new Vector2(0f, -targetPromptTopOffset);
+            rt.sizeDelta = new Vector2(700f, 52f);
 
             Image bg = banner.GetComponent<Image>();
             ApplyRoundedSprite(bg, cartoonFrameSprite != null ? cartoonFrameSprite : roundedRectSprite);
