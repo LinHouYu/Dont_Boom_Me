@@ -29,7 +29,9 @@ namespace DontBoomMe.UI
         [SerializeField, Range(0f, 3f)] private float onlineDealArcHeight = 1.0f;
         [SerializeField, Min(1f)] private float toastDurationSeconds = 3.2f;
 
-        [Header("卡通弹窗配色（可在 Inspector 微调）")]
+        [Header("卡通圆角 UI 贴图与配色（可在 Inspector 微调）")]
+        [SerializeField] private Sprite cartoonFrameSprite;
+        [SerializeField] private Sprite roundedRectSprite;
         [SerializeField] private Color panelBgColor = new Color(0.98f, 0.95f, 0.87f, 0.98f);
         [SerializeField] private Color panelBorderColor = new Color(0.22f, 0.14f, 0.08f, 1f);
         [SerializeField] private Color primaryBtnColor = new Color(0.24f, 0.78f, 0.38f, 1f);
@@ -72,6 +74,8 @@ namespace DontBoomMe.UI
         private Text _gameOverTitleText;
         private Text _gameOverSummaryText;
         private Button _rematchButton;
+        private RectTransform _rematchButtonRect;
+        private RectTransform _returnLobbyButtonRect;
 
         private string _lastTopDiscardInstanceId = string.Empty;
         private string _lastPendingSignature = string.Empty;
@@ -98,8 +102,8 @@ namespace DontBoomMe.UI
             if (networkClient == null) networkClient = FindAnyObjectByType<LanNetworkClient>();
             if (handLayout == null) handLayout = FindAnyObjectByType<HandLayoutController>();
             if (cardDealFlow == null) cardDealFlow = FindAnyObjectByType<CardDealFlow>();
-            if (topPlayerBar == null) topPlayerBar = FindAnyObjectByType<TopPlayerBarController>();
-            if (lanLobby == null) lanLobby = FindAnyObjectByType<LanLobbyController>();
+            if (topPlayerBar == null) topPlayerBar = FindAnyObjectByType<TopPlayerBarController>(FindObjectsInactive.Include);
+            if (lanLobby == null) lanLobby = FindAnyObjectByType<LanLobbyController>(FindObjectsInactive.Include);
 
             BuildCardDataLookup();
             EnsureInteractionUi();
@@ -322,26 +326,44 @@ namespace DontBoomMe.UI
 
                 SyncOnlineHand(state.myHand);
                 SyncTopDiscardVisual(state.topDiscardCard);
-                UpdateDirectionBadge(state);
                 SyncPendingActionPopup(state);
 
-                if (isFinished && (_gameOverPanelRoot == null || !_gameOverPanelRoot.activeSelf))
+                if (isFinished)
                 {
-                    string winnerName = ResolvePlayerName(state, state.winnerPlayerId);
-                    ShowGameOverPopup(winnerName, state.isDeathmatch, $"对局结束！胜利者：{winnerName}", state.hostPlayerId == networkClient.PlayerId);
+                    HideMatchBanners();
+                    if (_gameOverPanelRoot == null || !_gameOverPanelRoot.activeSelf)
+                    {
+                        string winnerName = ResolvePlayerName(state, state.winnerPlayerId);
+                        ShowGameOverPopup(winnerName, state.isDeathmatch, $"对局结束！胜利者：{winnerName}", state.hostPlayerId == networkClient.PlayerId);
+                    }
+                }
+                else
+                {
+                    UpdateDirectionBadge(state);
                 }
             }
             else
             {
                 _wasOnlinePlaying = false;
                 HideAllPopups();
-                if (_directionBadgeObj != null) _directionBadgeObj.SetActive(false);
+                HideMatchBanners();
             }
         }
 
         private void HandleGameEventReceived(GameEventPayloadDto ev)
         {
             if (ev == null || string.IsNullOrWhiteSpace(ev.summary))
+            {
+                return;
+            }
+
+            // 对局已结束或结算面板已展示时，不再弹出残留的局内播报条
+            if (_gameOverPanelRoot != null && _gameOverPanelRoot.activeSelf)
+            {
+                return;
+            }
+            if (networkClient != null && networkClient.LatestRoomState != null &&
+                string.Equals(networkClient.LatestRoomState.state, "Finished", StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
@@ -383,9 +405,8 @@ namespace DontBoomMe.UI
         private void HandleDisconnected(string _)
         {
             _wasOnlinePlaying = false;
-            topPlayerBar?.ExitTargetSelectionMode(false);
             HideAllPopups();
-            if (_directionBadgeObj != null) _directionBadgeObj.SetActive(false);
+            HideMatchBanners();
         }
 
         // ======================== 3D 手牌与桌面同步 ========================
@@ -701,6 +722,12 @@ namespace DontBoomMe.UI
         private void ShowGameOverPopup(string winnerName, bool isDeathmatch, string summary, bool canRematch)
         {
             EnsureInteractionUi();
+            HideMatchBanners();
+            if (_defusePanelRoot != null) _defusePanelRoot.SetActive(false);
+            if (_prophecyPanelRoot != null) _prophecyPanelRoot.SetActive(false);
+            if (_seeFuturePanelRoot != null) _seeFuturePanelRoot.SetActive(false);
+            if (_demandGivePanelRoot != null) _demandGivePanelRoot.SetActive(false);
+
             if (_gameOverTitleText != null)
             {
                 _gameOverTitleText.text = isDeathmatch ? "残局死斗结算" : "对局结束";
@@ -718,7 +745,50 @@ namespace DontBoomMe.UI
                 _rematchButton.gameObject.SetActive(canRematch);
             }
 
+            if (_rematchButtonRect != null && _returnLobbyButtonRect != null)
+            {
+                _rematchButtonRect.anchoredPosition = new Vector2(-135f, 24f);
+                _returnLobbyButtonRect.anchoredPosition = canRematch ? new Vector2(135f, 24f) : new Vector2(0f, 24f);
+            }
+
             _gameOverPanelRoot.SetActive(true);
+        }
+
+        private void HideMatchBanners()
+        {
+            topPlayerBar?.ExitTargetSelectionMode(false);
+            if (_directionBadgeObj != null)
+            {
+                _directionBadgeObj.SetActive(false);
+            }
+            if (_toastBannerObj != null)
+            {
+                _toastBannerObj.SetActive(false);
+            }
+            _toastHideTime = 0f;
+        }
+
+        private void ClearOnlineTableVisuals()
+        {
+            _lastTopDiscardInstanceId = string.Empty;
+            _lastPendingSignature = string.Empty;
+            _pendingTargetCard = null;
+            _handByInstanceId.Clear();
+
+            if (handLayout != null)
+            {
+                var activeCopy = new List<CardView>(handLayout.ActiveCards);
+                for (int i = 0; i < activeCopy.Count; i++)
+                {
+                    CardView cv = activeCopy[i];
+                    if (cv == null) continue;
+                    handLayout.RemoveCard(cv);
+                    Destroy(cv.gameObject);
+                }
+            }
+
+            cardDealFlow?.CancelOpeningDeal();
+            cardDealFlow?.PlayPile?.ClearPile();
         }
 
         // ======================== 视觉自检辅助接口 ========================
@@ -786,17 +856,24 @@ namespace DontBoomMe.UI
 
         private void BuildDirectionAndToastUI(Transform parent)
         {
+            Sprite badgeSprite = ResolveFrameSprite();
+
             _directionBadgeObj = new GameObject("出牌方向提示", typeof(RectTransform), typeof(Image));
             _directionBadgeObj.transform.SetParent(parent, false);
             RectTransform dirRt = _directionBadgeObj.GetComponent<RectTransform>();
             dirRt.anchorMin = new Vector2(0.5f, 1f);
             dirRt.anchorMax = new Vector2(0.5f, 1f);
             dirRt.pivot = new Vector2(0.5f, 1f);
-            dirRt.anchoredPosition = new Vector2(0f, -150f);
-            dirRt.sizeDelta = new Vector2(420f, 40f);
-            _directionBadgeObj.GetComponent<Image>().color = new Color(0.10f, 0.08f, 0.06f, 0.72f);
+            dirRt.anchoredPosition = new Vector2(0f, -152f);
+            dirRt.sizeDelta = new Vector2(360f, 44f);
+            Image dirBg = _directionBadgeObj.GetComponent<Image>();
+            ApplyRoundedSprite(dirBg, badgeSprite);
+            dirBg.color = new Color(0.98f, 0.94f, 0.84f, 0.95f);
+            Shadow dirShadow = _directionBadgeObj.AddComponent<Shadow>();
+            dirShadow.effectColor = new Color(0.14f, 0.09f, 0.05f, 0.42f);
+            dirShadow.effectDistance = new Vector2(0f, -4f);
 
-            _directionBadgeText = CreateText(_directionBadgeObj.transform, "方向文本", "顺时针 ↻", 20, Color.white, TextAnchor.MiddleCenter);
+            _directionBadgeText = CreateText(_directionBadgeObj.transform, "方向文本", "顺时针 ↻", 20, darkInkColor, TextAnchor.MiddleCenter);
             StretchFull(_directionBadgeText.rectTransform);
             _directionBadgeObj.SetActive(false);
 
@@ -806,15 +883,21 @@ namespace DontBoomMe.UI
             toastRt.anchorMin = new Vector2(0.5f, 1f);
             toastRt.anchorMax = new Vector2(0.5f, 1f);
             toastRt.pivot = new Vector2(0.5f, 1f);
-            toastRt.anchoredPosition = new Vector2(0f, -198f);
-            toastRt.sizeDelta = new Vector2(760f, 48f);
-            _toastBannerObj.GetComponent<Image>().color = new Color(0.12f, 0.10f, 0.08f, 0.86f);
-            Outline outline = _toastBannerObj.AddComponent<Outline>();
-            outline.effectColor = new Color(1f, 0.84f, 0.25f, 0.9f);
-            outline.effectDistance = new Vector2(2f, -2f);
+            toastRt.anchoredPosition = new Vector2(0f, -204f);
+            toastRt.sizeDelta = new Vector2(720f, 52f);
+            Image toastBg = _toastBannerObj.GetComponent<Image>();
+            ApplyRoundedSprite(toastBg, badgeSprite);
+            toastBg.color = new Color(0.99f, 0.95f, 0.82f, 0.97f);
+            Shadow toastShadow = _toastBannerObj.AddComponent<Shadow>();
+            toastShadow.effectColor = new Color(0.14f, 0.09f, 0.05f, 0.45f);
+            toastShadow.effectDistance = new Vector2(0f, -5f);
 
-            _toastBannerText = CreateText(_toastBannerObj.transform, "播报文本", "", 22, new Color(1f, 0.97f, 0.86f, 1f), TextAnchor.MiddleCenter);
-            StretchFull(_toastBannerText.rectTransform);
+            _toastBannerText = CreateText(_toastBannerObj.transform, "播报文本", "", 22, darkInkColor, TextAnchor.MiddleCenter);
+            RectTransform toastTxtRt = _toastBannerText.rectTransform;
+            toastTxtRt.anchorMin = Vector2.zero;
+            toastTxtRt.anchorMax = Vector2.one;
+            toastTxtRt.offsetMin = new Vector2(20f, 4f);
+            toastTxtRt.offsetMax = new Vector2(-20f, -4f);
             _toastBannerObj.SetActive(false);
         }
 
@@ -928,27 +1011,33 @@ namespace DontBoomMe.UI
             GameObject rematchObj = CreateButton(body, "再来一局按钮", "再来一局", primaryBtnColor, () =>
             {
                 _gameOverPanelRoot.SetActive(false);
+                HideMatchBanners();
                 networkClient?.StartGame();
             });
             RectTransform rematchRt = rematchObj.GetComponent<RectTransform>();
             rematchRt.anchorMin = new Vector2(0.5f, 0f);
             rematchRt.anchorMax = new Vector2(0.5f, 0f);
             rematchRt.pivot = new Vector2(0.5f, 0f);
-            rematchRt.anchoredPosition = new Vector2(-135f, 22f);
-            rematchRt.sizeDelta = new Vector2(220f, 60f);
+            rematchRt.anchoredPosition = new Vector2(-135f, 24f);
+            rematchRt.sizeDelta = new Vector2(220f, 62f);
             _rematchButton = rematchObj.GetComponent<Button>();
+            _rematchButtonRect = rematchRt;
 
             GameObject lobbyObj = CreateButton(body, "返回大厅按钮", "返回大厅", neutralBtnColor, () =>
             {
                 _gameOverPanelRoot.SetActive(false);
-                lanLobby?.OpenLobby(FindAnyObjectByType<PauseMenuController>());
+                _wasOnlinePlaying = false;
+                HideMatchBanners();
+                ClearOnlineTableVisuals();
+                lanLobby?.OpenLobby(FindAnyObjectByType<PauseMenuController>(FindObjectsInactive.Include));
             });
             RectTransform lobbyRt = lobbyObj.GetComponent<RectTransform>();
             lobbyRt.anchorMin = new Vector2(0.5f, 0f);
             lobbyRt.anchorMax = new Vector2(0.5f, 0f);
             lobbyRt.pivot = new Vector2(0.5f, 0f);
-            lobbyRt.anchoredPosition = new Vector2(135f, 22f);
-            lobbyRt.sizeDelta = new Vector2(220f, 60f);
+            lobbyRt.anchoredPosition = new Vector2(135f, 24f);
+            lobbyRt.sizeDelta = new Vector2(220f, 62f);
+            _returnLobbyButtonRect = lobbyRt;
 
             _gameOverPanelRoot.SetActive(false);
         }
@@ -971,10 +1060,11 @@ namespace DontBoomMe.UI
             le.preferredHeight = slotHeight;
 
             Image bg = slot.GetComponent<Image>();
-            bg.color = new Color(0.94f, 0.90f, 0.80f, 1f);
-            Outline outline = slot.AddComponent<Outline>();
-            outline.effectColor = panelBorderColor;
-            outline.effectDistance = new Vector2(3f, -3f);
+            ApplyRoundedSprite(bg, ResolveFrameSprite());
+            bg.color = new Color(0.96f, 0.92f, 0.82f, 1f);
+            Shadow slotShadow = slot.AddComponent<Shadow>();
+            slotShadow.effectColor = new Color(0.18f, 0.12f, 0.06f, 0.35f);
+            slotShadow.effectDistance = new Vector2(0f, -5f);
 
             Text cap = CreateText(slot.transform, "顺位标签", orderCaption, 18, darkInkColor, TextAnchor.MiddleCenter);
             RectTransform capRt = cap.rectTransform;
@@ -1059,11 +1149,13 @@ namespace DontBoomMe.UI
             winRt.anchorMax = new Vector2(0.5f, 0.5f);
             winRt.pivot = new Vector2(0.5f, 0.5f);
             winRt.sizeDelta = new Vector2(width, height);
-            window.GetComponent<Image>().color = panelBgColor;
+            Image winBg = window.GetComponent<Image>();
+            ApplyRoundedSprite(winBg, ResolveFrameSprite());
+            winBg.color = panelBgColor;
 
-            Outline outline = window.AddComponent<Outline>();
-            outline.effectColor = panelBorderColor;
-            outline.effectDistance = new Vector2(4f, -4f);
+            Shadow winShadow = window.AddComponent<Shadow>();
+            winShadow.effectColor = new Color(0.12f, 0.08f, 0.04f, 0.50f);
+            winShadow.effectDistance = new Vector2(0f, -8f);
 
             titleText = CreateText(window.transform, "弹窗标题", title, 30, darkInkColor, TextAnchor.MiddleCenter);
             RectTransform titleRt = titleText.rectTransform;
@@ -1098,10 +1190,12 @@ namespace DontBoomMe.UI
             GameObject btnObj = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
             btnObj.transform.SetParent(parent, false);
             Image bg = btnObj.GetComponent<Image>();
+            ApplyRoundedSprite(bg, ResolveFrameSprite());
             bg.color = bgColor;
-            Outline outline = btnObj.AddComponent<Outline>();
-            outline.effectColor = panelBorderColor;
-            outline.effectDistance = new Vector2(2f, -2f);
+
+            Shadow btnShadow = btnObj.AddComponent<Shadow>();
+            btnShadow.effectColor = new Color(0.16f, 0.10f, 0.06f, 0.45f);
+            btnShadow.effectDistance = new Vector2(0f, -5f);
 
             Button btn = btnObj.GetComponent<Button>();
             btn.targetGraphic = bg;
@@ -1110,9 +1204,27 @@ namespace DontBoomMe.UI
                 btn.onClick.AddListener(() => onClick());
             }
 
-            Text txt = CreateText(btnObj.transform, "按钮文本", label, 22, Color.white, TextAnchor.MiddleCenter);
+            Text txt = CreateText(btnObj.transform, "按钮文本", label, 23, Color.white, TextAnchor.MiddleCenter);
+            Outline txtOutline = txt.gameObject.AddComponent<Outline>();
+            txtOutline.effectColor = new Color(0.18f, 0.12f, 0.08f, 0.85f);
+            txtOutline.effectDistance = new Vector2(1.5f, -1.5f);
             StretchFull(txt.rectTransform);
             return btnObj;
+        }
+
+        private Sprite ResolveFrameSprite()
+        {
+            if (cartoonFrameSprite != null) return cartoonFrameSprite;
+            if (roundedRectSprite != null) return roundedRectSprite;
+            return null;
+        }
+
+        private static void ApplyRoundedSprite(Image img, Sprite sprite)
+        {
+            if (img == null || sprite == null) return;
+            img.sprite = sprite;
+            img.type = Image.Type.Sliced;
+            img.pixelsPerUnitMultiplier = 1f;
         }
 
         private Text CreateText(Transform parent, string name, string content, int fontSize, Color color, TextAnchor alignment)

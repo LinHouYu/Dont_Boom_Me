@@ -18,6 +18,10 @@ namespace DontBoomMe.UI
         [SerializeField] private Transform avatarContainer;
         [SerializeField] private PlayerAvatarItemView avatarItemPrefab;
 
+        [Header("卡通圆角 UI 贴图（可在 Inspector 替换）")]
+        [SerializeField] private Sprite cartoonFrameSprite;
+        [SerializeField] private Sprite roundedRectSprite;
+
         [Header("统一视觉微调（实时同步到所有头像项）")]
         [SerializeField, Range(1.0f, 1.35f)] private float activeTurnScale = 1.12f;
         [SerializeField] private Color turnHighlightColor = new Color(1.00f, 0.86f, 0.22f, 1f);
@@ -46,6 +50,7 @@ namespace DontBoomMe.UI
         private System.Action _onTargetCancelled;
         private GameObject _targetPromptRoot;
         private Text _targetPromptText;
+        private CanvasGroup _barCanvasGroup;
 
         public bool IsTargetSelecting => _isTargetSelecting;
 
@@ -55,6 +60,8 @@ namespace DontBoomMe.UI
             {
                 networkClient = FindAnyObjectByType<LanNetworkClient>();
             }
+
+            EnsureBarCanvasGroup();
         }
 
         private void OnEnable()
@@ -216,10 +223,7 @@ namespace DontBoomMe.UI
                 return;
             }
 
-            if (barRoot != null && !barRoot.activeSelf)
-            {
-                barRoot.SetActive(true);
-            }
+            SetBarVisible(true);
 
             var sorted = new List<RoomPlayerSyncItemDto>(players);
             sorted.Sort((a, b) => a.seatIndex.CompareTo(b.seatIndex));
@@ -455,15 +459,16 @@ namespace DontBoomMe.UI
             rt.anchorMin = new Vector2(0.5f, 1f);
             rt.anchorMax = new Vector2(0.5f, 1f);
             rt.pivot = new Vector2(0.5f, 1f);
-            rt.anchoredPosition = new Vector2(0f, -196f);
-            rt.sizeDelta = new Vector2(680f, 54f);
+            rt.anchoredPosition = new Vector2(0f, -152f);
+            rt.sizeDelta = new Vector2(700f, 58f);
 
             Image bg = banner.GetComponent<Image>();
-            bg.color = new Color(0.11f, 0.08f, 0.06f, 0.90f);
+            ApplyRoundedSprite(bg, cartoonFrameSprite != null ? cartoonFrameSprite : roundedRectSprite);
+            bg.color = new Color(0.99f, 0.96f, 0.87f, 0.98f);
 
-            Outline outline = banner.AddComponent<Outline>();
-            outline.effectColor = new Color(0.22f, 0.96f, 0.48f, 1f);
-            outline.effectDistance = new Vector2(2f, -2f);
+            Shadow bannerShadow = banner.AddComponent<Shadow>();
+            bannerShadow.effectColor = new Color(0.14f, 0.09f, 0.05f, 0.45f);
+            bannerShadow.effectDistance = new Vector2(0f, -5f);
 
             Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (font == null) font = Font.CreateDynamicFontFromOSFont("Microsoft YaHei", 24);
@@ -473,15 +478,15 @@ namespace DontBoomMe.UI
             RectTransform textRt = textObj.GetComponent<RectTransform>();
             textRt.anchorMin = new Vector2(0f, 0f);
             textRt.anchorMax = new Vector2(1f, 1f);
-            textRt.offsetMin = new Vector2(20f, 4f);
-            textRt.offsetMax = new Vector2(-124f, -4f);
+            textRt.offsetMin = new Vector2(24f, 4f);
+            textRt.offsetMax = new Vector2(-132f, -4f);
 
             Text txt = textObj.GetComponent<Text>();
             txt.font = font;
-            txt.fontSize = 23;
+            txt.fontSize = 22;
             txt.fontStyle = FontStyle.Bold;
             txt.alignment = TextAnchor.MiddleLeft;
-            txt.color = new Color(0.98f, 0.96f, 0.86f, 1f);
+            txt.color = new Color(0.20f, 0.13f, 0.08f, 1f);
 
             GameObject cancelObj = new GameObject("取消目标按钮", typeof(RectTransform), typeof(Image), typeof(Button));
             cancelObj.transform.SetParent(banner.transform, false);
@@ -489,11 +494,12 @@ namespace DontBoomMe.UI
             cancelRt.anchorMin = new Vector2(1f, 0.5f);
             cancelRt.anchorMax = new Vector2(1f, 0.5f);
             cancelRt.pivot = new Vector2(1f, 0.5f);
-            cancelRt.anchoredPosition = new Vector2(-10f, 0f);
-            cancelRt.sizeDelta = new Vector2(104f, 38f);
+            cancelRt.anchoredPosition = new Vector2(-12f, 0f);
+            cancelRt.sizeDelta = new Vector2(108f, 40f);
 
             Image cancelBg = cancelObj.GetComponent<Image>();
-            cancelBg.color = new Color(0.86f, 0.26f, 0.24f, 1f);
+            ApplyRoundedSprite(cancelBg, cartoonFrameSprite != null ? cartoonFrameSprite : roundedRectSprite);
+            cancelBg.color = new Color(0.92f, 0.30f, 0.26f, 1f);
             Button cancelBtn = cancelObj.GetComponent<Button>();
             cancelBtn.targetGraphic = cancelBg;
             cancelBtn.onClick.AddListener(() => ExitTargetSelectionMode(invokeCancel: true));
@@ -513,6 +519,9 @@ namespace DontBoomMe.UI
             cancelTxt.alignment = TextAnchor.MiddleCenter;
             cancelTxt.color = Color.white;
             cancelTxt.text = "取消";
+            Outline cancelTxtOutline = cancelLblObj.AddComponent<Outline>();
+            cancelTxtOutline.effectColor = new Color(0.22f, 0.10f, 0.08f, 0.9f);
+            cancelTxtOutline.effectDistance = new Vector2(1.5f, -1.5f);
 
             _targetPromptRoot = banner;
             _targetPromptText = txt;
@@ -553,10 +562,50 @@ namespace DontBoomMe.UI
             _currentTurnPlayerId = string.Empty;
             _isGamePlaying = false;
 
-            if (barRoot != null)
+            SetBarVisible(false);
+        }
+
+        private void EnsureBarCanvasGroup()
+        {
+            GameObject target = barRoot != null ? barRoot : gameObject;
+            if (target == null) return;
+            _barCanvasGroup = target.GetComponent<CanvasGroup>();
+            if (_barCanvasGroup == null)
             {
-                barRoot.SetActive(false);
+                _barCanvasGroup = target.AddComponent<CanvasGroup>();
             }
+        }
+
+        /// <summary>
+        /// 控制顶部玩家栏可见性：严禁将挂载控制器自身的 GameObject SetActive(false)，
+        /// 否则会触发 OnDisable 解绑联机事件导致头像栏永远无法被网络消息唤醒。
+        /// </summary>
+        private void SetBarVisible(bool visible)
+        {
+            if (barRoot != null && barRoot != gameObject)
+            {
+                if (barRoot.activeSelf != visible)
+                {
+                    barRoot.SetActive(visible);
+                }
+                return;
+            }
+
+            EnsureBarCanvasGroup();
+            if (_barCanvasGroup != null)
+            {
+                _barCanvasGroup.alpha = visible ? 1f : 0f;
+                _barCanvasGroup.interactable = visible;
+                _barCanvasGroup.blocksRaycasts = visible;
+            }
+        }
+
+        private static void ApplyRoundedSprite(Image img, Sprite sprite)
+        {
+            if (img == null || sprite == null) return;
+            img.sprite = sprite;
+            img.type = Image.Type.Sliced;
+            img.pixelsPerUnitMultiplier = 1f;
         }
 
 #if UNITY_EDITOR

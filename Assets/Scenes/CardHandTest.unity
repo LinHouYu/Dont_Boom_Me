@@ -7933,13 +7933,14 @@ GameObject:
   - component: {fileID: 367865508}
   - component: {fileID: 367865510}
   - component: {fileID: 367865509}
+  - component: {fileID: 367865511}
   m_Layer: 0
   m_Name: "\u9876\u90E8\u73A9\u5BB6\u680F"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!224 &367865508
 RectTransform:
   m_ObjectHideFlags: 0
@@ -7976,6 +7977,8 @@ MonoBehaviour:
   barRoot: {fileID: 367865507}
   avatarContainer: {fileID: 367865508}
   avatarItemPrefab: {fileID: 95647489595964155, guid: b0c8dd01f0ec58b4bb1b77ed70f4f6b7, type: 3}
+  cartoonFrameSprite: {fileID: 21300000, guid: e84abae4a5ebc7640b73f81197b4d1d0, type: 3}
+  roundedRectSprite: {fileID: 21300000, guid: fca3be31698fc1b4aad8523ecbb42a7b, type: 3}
   activeTurnScale: 1.12
   turnHighlightColor: {r: 1, g: 0.86, b: 0.22, a: 1}
   animationSmoothSpeed: 10
@@ -8009,6 +8012,18 @@ MonoBehaviour:
   m_ChildScaleWidth: 0
   m_ChildScaleHeight: 0
   m_ReverseArrangement: 0
+--- !u!225 &367865511
+CanvasGroup:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 367865507}
+  m_Enabled: 1
+  m_Alpha: 0
+  m_Interactable: 0
+  m_BlocksRaycasts: 0
+  m_IgnoreParentGroups: 0
 --- !u!1 &368990386
 GameObject:
   m_ObjectHideFlags: 0
@@ -20389,11 +20404,13 @@ MonoBehaviour:
   networkClient: {fileID: 0}
   handLayout: {fileID: 0}
   cardDealFlow: {fileID: 1880534168}
-  topPlayerBar: {fileID: 0}
-  lanLobby: {fileID: 0}
+  topPlayerBar: {fileID: 367865509}
+  lanLobby: {fileID: 1583855726}
   onlineDealFlightDuration: 0.34
   onlineDealArcHeight: 1
   toastDurationSeconds: 3.2
+  cartoonFrameSprite: {fileID: 21300000, guid: e84abae4a5ebc7640b73f81197b4d1d0, type: 3}
+  roundedRectSprite: {fileID: 21300000, guid: fca3be31698fc1b4aad8523ecbb42a7b, type: 3}
   panelBgColor: {r: 0.98, g: 0.95, b: 0.87, a: 0.98}
   panelBorderColor: {r: 0.22, g: 0.14, b: 0.08, a: 1}
   primaryBtnColor: {r: 0.24, g: 0.78, b: 0.38, a: 1}
